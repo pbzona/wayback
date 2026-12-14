@@ -10,7 +10,7 @@ import { intervals, resolve, type Interval, type Ledger } from "./ledger";
 import { formatUtc, noticeResponse, type NoticeFact, type NoticeLink } from "./notice";
 import type { Registry, TrackedProject } from "./store";
 import { CONTEXT_PATH, TOOLBAR_PATH, TOOLBAR_SCRIPT, TOOLBAR_TAG, type ToolbarContext } from "./toolbar";
-import { labelForInstant, parseWhen, splitWaybackHost, type When } from "./when";
+import { labelForInterval, parseWhen, splitWaybackHost, type When } from "./when";
 
 export type RouteDeps = {
   getRegistry: () => Promise<Registry>;
@@ -66,7 +66,13 @@ function sanitizeHeaders(source: Headers, allowCredentials: boolean): Headers {
   return out;
 }
 
-const dplHost = (key: string, project: TrackedProject) => `dpl-${key}.${project.suffix}`;
+/**
+ * The fixed hostname of one stretch of production history. Links between
+ * deployments use this and never `dpl-<key>`: a deployment that was rolled back
+ * to has two stretches, and its key alone cannot say which one is meant.
+ */
+const intervalHost = (it: { from: number; to: number | null }, project: TrackedProject) =>
+  `${labelForInterval(it.from, it.to)}.${project.suffix}`;
 
 function commitUrl(dep: { repoUrl?: string; sha?: string }): string | undefined {
   return dep.repoUrl && dep.sha ? `${dep.repoUrl}/commit/${dep.sha}` : undefined;
@@ -194,7 +200,7 @@ export async function route(req: RouteRequest, deps: RouteDeps): Promise<RouteRe
             ? [
                 {
                   label: "Go to the oldest deployment",
-                  href: `https://${dplHost(earliest.dep.key, project)}${url.pathname}${url.search}`,
+                  href: `https://${intervalHost(earliest, project)}${url.pathname}${url.search}`,
                 },
               ]
             : []),
@@ -224,8 +230,8 @@ export async function route(req: RouteRequest, deps: RouteDeps): Promise<RouteRe
         from: resolution.from,
         to: resolution.to,
       },
-      prev: older ? { key: older.dep.key, from: older.from } : null,
-      next: newer ? { key: newer.dep.key, from: newer.from } : null,
+      prev: older ? { label: labelForInterval(older.from, older.to), key: older.dep.key, from: older.from } : null,
+      next: newer ? { label: labelForInterval(newer.from, newer.to), key: newer.dep.key, from: newer.from } : null,
     };
     return {
       kind: "response",
@@ -260,13 +266,13 @@ export async function route(req: RouteRequest, deps: RouteDeps): Promise<RouteRe
     if (older) {
       links.push({
         label: `← ${formatUtc(older.from).slice(0, 16)}`,
-        href: `https://${dplHost(older.dep.key, project)}${tail}`,
+        href: `https://${intervalHost(older, project)}${tail}`,
       });
     }
     if (newer) {
       links.push({
         label: `${formatUtc(newer.from).slice(0, 16)} →`,
-        href: `https://${dplHost(newer.dep.key, project)}${tail}`,
+        href: `https://${intervalHost(newer, project)}${tail}`,
       });
     }
     links.push({ label: "Open timeline", href: timelineFor(project.name) });
@@ -316,7 +322,7 @@ export async function route(req: RouteRequest, deps: RouteDeps): Promise<RouteRe
     "x-robots-tag": "noindex, nofollow",
   };
   if (resolution.from !== undefined) {
-    responseHeaders["x-wayback-live-from"] = labelForInstant(resolution.from);
+    responseHeaders["x-wayback-live-from"] = labelForInterval(resolution.from, resolution.to ?? null);
   }
 
   // Full-page navigations are fetched here, so the toolbar can be added and

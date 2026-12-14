@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { labelForInstant, labelForMoment, parseWhen, splitWaybackHost } from "./when";
+import { labelForInstant, labelForInterval, labelForMoment, parseWhen, splitWaybackHost } from "./when";
 
 const NOW = Date.UTC(2026, 11, 8, 12, 0, 0);
 
@@ -22,6 +22,16 @@ describe("parseWhen", () => {
       kind: "at",
       t: Date.UTC(2026, 11, 1, 23, 59, 59, 999),
     });
+  });
+
+  it("parses milliseconds, for a change that cannot be named to the second", () => {
+    expect(parseWhen("2026-12-01t143205123", NOW)).toEqual({
+      kind: "at",
+      t: Date.UTC(2026, 11, 1, 14, 32, 5, 123),
+    });
+    // Seven or eight digits after the t are neither seconds nor milliseconds.
+    expect(parseWhen("2026-12-01t1432051", NOW)).toBeNull();
+    expect(parseWhen("2026-12-01t14320512", NOW)).toBeNull();
   });
 
   it("never resolves a bare date to later than now", () => {
@@ -73,6 +83,36 @@ describe("labelForMoment", () => {
     for (const t of [Date.UTC(2026, 11, 1, 14, 32, 0), Date.UTC(2026, 11, 1, 14, 32, 5)]) {
       expect(parseWhen(labelForMoment(t), NOW)).toEqual({ kind: "at", t });
     }
+  });
+});
+
+describe("labelForInterval", () => {
+  const at = (label: string) => {
+    const when = parseWhen(label, NOW);
+    if (when?.kind !== "at") throw new Error(`not a time: ${label}`);
+    return when.t;
+  };
+
+  it("names a stretch by the first whole second it was live", () => {
+    const from = Date.UTC(2026, 11, 1, 14, 32, 5, 250);
+    const label = labelForInterval(from, from + 60_000);
+    expect(label).toBe("2026-12-01t143206");
+    // Rounding down would name the previous deployment's last second.
+    expect(at(label)).toBeGreaterThanOrEqual(from);
+    expect(at(label)).toBeLessThan(from + 60_000);
+  });
+
+  it("uses the short form on a whole minute, and works for the stretch that is still live", () => {
+    expect(labelForInterval(Date.UTC(2026, 11, 1, 14, 32, 0), null)).toBe("2026-12-01t1432");
+    expect(labelForInterval(Date.UTC(2026, 11, 1, 14, 32, 0, 1), null)).toBe("2026-12-01t143201");
+  });
+
+  it("falls back to milliseconds for a stretch that began and ended inside one second", () => {
+    const from = Date.UTC(2026, 11, 1, 14, 32, 5, 250);
+    const to = from + 300;
+    const label = labelForInterval(from, to);
+    expect(label).toBe("2026-12-01t143205250");
+    expect(at(label)).toBe(from);
   });
 });
 

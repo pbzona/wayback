@@ -4,6 +4,7 @@
  *   2026-12-01.wayback.gonzo.phil.bingo          end of that UTC day
  *   2026-12-01t1432.wayback.gonzo.phil.bingo     that UTC minute
  *   2026-12-01t143205.wayback.gonzo.phil.bingo   that UTC second
+ *   2026-12-01t143205123.wayback.gonzo.phil.bingo  that UTC millisecond
  *   7d-ago.wayback.gonzo.phil.bingo              relative to now (m, h, d, w)
  *   dpl-kyppdhqrj.wayback.gonzo.phil.bingo       one exact deployment
  *   sha-ad108fe.wayback.gonzo.phil.bingo         the deployment built from a commit
@@ -40,9 +41,9 @@ export function parseWhen(rawLabel: string, now: number): When | null {
   const rel = /^(\d{1,5})([mhdw])-ago$/.exec(label);
   if (rel) return { kind: "at", t: now - Number(rel[1]) * UNIT_MS[rel[2]] };
 
-  const abs = /^(\d{4})-(\d{2})-(\d{2})(?:t(\d{2})(\d{2})(\d{2})?)?z?$/.exec(label);
+  const abs = /^(\d{4})-(\d{2})-(\d{2})(?:t(\d{2})(\d{2})(?:(\d{2})(\d{3})?)?)?z?$/.exec(label);
   if (abs) {
-    const [, y, mo, d, h, mi, s] = abs;
+    const [, y, mo, d, h, mi, s, ms] = abs;
     const year = Number(y);
     const month = Number(mo);
     const day = Number(d);
@@ -52,7 +53,8 @@ export function parseWhen(rawLabel: string, now: number): When | null {
     const second = hasTime ? (s !== undefined ? Number(s) : 0) : 59;
     if (month < 1 || month > 12 || day < 1 || day > 31) return null;
     if (hour > 23 || minute > 59 || second > 59) return null;
-    const t = Date.UTC(year, month - 1, day, hour, minute, second, hasTime ? 0 : 999);
+    const milli = hasTime ? (ms !== undefined ? Number(ms) : 0) : 999;
+    const t = Date.UTC(year, month - 1, day, hour, minute, second, milli);
     // Reject dates that roll over, such as 2026-02-31.
     const check = new Date(t);
     if (check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return null;
@@ -80,6 +82,20 @@ export function labelForInstant(t: number): string {
 export function labelForMoment(t: number): string {
   const full = labelForInstant(t);
   return full.endsWith("00") && new Date(t).getUTCSeconds() === 0 ? full.slice(0, -2) : full;
+}
+
+/**
+ * The fixed address of one stretch of production history: the first whole
+ * second at which it was live. Naming the interval by its time, not by its
+ * deployment, keeps apart the two stretches of a deployment that was rolled
+ * back to: in a history of A, B, A the first and last intervals get different
+ * labels. A stretch that began and ended inside one second is named to the
+ * millisecond instead.
+ */
+export function labelForInterval(from: number, to: number | null): string {
+  const second = Math.ceil(from / 1000) * 1000;
+  if (to === null || second < to) return labelForMoment(second);
+  return labelForInstant(from) + String(new Date(from).getUTCMilliseconds()).padStart(3, "0");
 }
 
 /**

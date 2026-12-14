@@ -27,8 +27,9 @@ export type ToolbarContext = {
     from?: number;
     to?: number | null;
   };
-  prev: { key: string; from: number } | null;
-  next: { key: string; from: number } | null;
+  /** `label` is the fixed address of that stretch of history. */
+  prev: { label: string; key: string; from: number } | null;
+  next: { label: string; key: string; from: number } | null;
 };
 
 export const TOOLBAR_SCRIPT = `(() => {
@@ -45,7 +46,8 @@ export const TOOLBAR_SCRIPT = `(() => {
     .then((r) => (r.ok ? r.json() : null))
     .then((ctx) => {
       if (!ctx) return;
-      const hrefFor = (n) => "https://dpl-" + n.key + "." + ctx.suffix + here();
+      // By time, not by deployment: after a rollback one deployment has two stretches.
+      const hrefFor = (n) => "https://" + (n.label || "dpl-" + n.key) + "." + ctx.suffix + here();
 
       const host = document.createElement("div");
       host.id = "wayback-toolbar";

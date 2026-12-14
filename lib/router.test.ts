@@ -61,6 +61,10 @@ function req(host: string, path = "/", init: { method?: string; headers?: Record
 
 const at = (label: string) => `${label}.wayback.gonzo.phil.bingo`;
 
+// The fixed addresses of A and C: the moment each went live.
+const A_HOST = at("2026-12-05t1200");
+const C_HOST = at("2026-12-07t1200");
+
 describe("route: which requests it handles", () => {
   it("passes through hosts that are not wayback hosts", async () => {
     expect(await route(req("philswaybackmachine.dev"), makeDeps())).toEqual({ kind: "pass" });
@@ -258,9 +262,10 @@ describe("route: tombstones and missing history", () => {
     expect(html).toContain("This deployment no longer exists");
     expect(html).toContain(B.url);
     expect(html).toContain("Commit B");
-    // Links to the nearest surviving deployments on either side, keeping the path.
-    expect(html).toContain(`https://dpl-aaaaaaaaa.wayback.gonzo.phil.bingo/pricing`);
-    expect(html).toContain(`https://dpl-ccccccccc.wayback.gonzo.phil.bingo/pricing`);
+    // Links to the nearest surviving stretches on either side, keeping the path.
+    expect(html).toContain(`https://${A_HOST}/pricing`);
+    expect(html).toContain(`https://${C_HOST}/pricing`);
+    expect(html).not.toContain("https://dpl-");
     expect(deps.fetch).not.toHaveBeenCalled();
   });
 
@@ -273,12 +278,65 @@ describe("route: tombstones and missing history", () => {
     const result = await route(req(at("30d-ago"), "/about"), makeDeps());
     if (result.kind !== "response") throw new Error("expected response");
     expect(result.response.status).toBe(404);
-    expect(await result.response.text()).toContain("https://dpl-aaaaaaaaa.wayback.gonzo.phil.bingo/about");
+    expect(await result.response.text()).toContain(`https://${A_HOST}/about`);
   });
 
   it("returns 404 when the ledger is empty", async () => {
     const result = await route(req(at("latest")), makeDeps({ ledger: emptyLedger("prj_1") }));
     expect(result.kind === "response" && result.response.status).toBe(404);
+  });
+});
+
+describe("route: a deployment that was rolled back to", () => {
+  // A, then B, then a rollback to A. A has two separate stretches.
+  const HOUR = 3_600_000;
+  const rolledBack: Ledger = {
+    ...mergeSnapshot(emptyLedger("prj_1"), { deployments: [A, B], complete: true, now: NOW }),
+    events: [
+      { at: NOW - 3 * DAY, id: "dpl_A", source: "alias" },
+      { at: NOW - 2 * DAY, id: "dpl_B", source: "alias" },
+      // Rollbacks arrive with millisecond times.
+      { at: NOW - 6 * HOUR + 250, id: "dpl_A", source: "webhook" },
+    ],
+  };
+
+  async function context(host: string) {
+    const result = await route(req(host, "/_wayback/context"), makeDeps({ ledger: rolledBack }));
+    if (result.kind !== "response") throw new Error("expected response");
+    return (await result.response.json()) as {
+      current: { key: string; from: number };
+      prev: { label: string } | null;
+      next: { label: string } | null;
+    };
+  }
+
+  it("steps older through all three stretches and stops", async () => {
+    const seen: [string, number][] = [];
+    let host: string | null = at("latest");
+    // A link by deployment key sends "older" from B back to A's newest stretch,
+    // which loops between the two forever and never reaches the first one.
+    for (let i = 0; host !== null && i < 10; i++) {
+      const ctx = await context(host);
+      seen.push([ctx.current.key, ctx.current.from]);
+      host = ctx.prev ? at(ctx.prev.label) : null;
+    }
+    expect(seen).toEqual([
+      ["aaaaaaaaa", NOW - 6 * HOUR + 250],
+      ["bbbbbbbbb", NOW - 2 * DAY],
+      ["aaaaaaaaa", NOW - 3 * DAY],
+    ]);
+  });
+
+  it("steps newer through all three stretches and stops", async () => {
+    const seen: [string, number][] = [];
+    let host: string | null = A_HOST;
+    for (let i = 0; host !== null && i < 10; i++) {
+      const ctx = await context(host);
+      seen.push([ctx.current.key, ctx.current.from]);
+      host = ctx.next ? at(ctx.next.label) : null;
+    }
+    expect(seen.map(([key]) => key)).toEqual(["aaaaaaaaa", "bbbbbbbbb", "aaaaaaaaa"]);
+    expect(seen[2][1]).toBe(NOW - 6 * HOUR + 250);
   });
 });
 
@@ -299,6 +357,7 @@ describe("route: toolbar endpoints", () => {
     expect(ctx.current.commitUrl).toBe(`https://github.com/pbzona/gonzo-agent/commit/${C.sha}`);
     // B is deleted, so "older" skips it and lands on A.
     expect(ctx.prev.key).toBe("aaaaaaaaa");
+    expect(at(ctx.prev.label)).toBe(A_HOST);
     expect(ctx.next).toBeNull();
     expect(ctx.timeline).toBe("https://wayback.example/p/gonzo");
   });
