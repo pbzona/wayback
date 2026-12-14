@@ -53,6 +53,17 @@ const INTERNAL_PREFIXES = ["x-vercel-", "x-middleware-", "x-forwarded-", "x-real
 /** The only request headers sent when Wayback fetches a document itself. */
 const DOCUMENT_HEADERS = ["accept", "accept-language", "user-agent"];
 
+/** Headers a server-side fetch cannot send, or that only make sense for one connection. */
+const FETCH_UNSAFE_HEADERS = ["accept-encoding", "expect", "keep-alive", "te", "trailer", "upgrade"];
+
+/**
+ * Static sub-resources. They are sent to the deployment as a plain rewrite,
+ * which is the cheapest path and supports range requests. Anything else
+ * (pages, fetch and XHR calls, frames, workers) is fetched by Wayback, so the
+ * request carries only headers Wayback chose and the response can be edited.
+ */
+const PASSIVE_DESTINATIONS = new Set(["script", "style", "image", "font", "audio", "video", "track", "manifest"]);
+
 /** Removes hop, platform and (unless writes are allowed) credential headers. */
 function sanitizeHeaders(source: Headers, allowCredentials: boolean): Headers {
   const out = new Headers();
@@ -310,7 +321,7 @@ export async function route(req: RouteRequest, deps: RouteDeps): Promise<RouteRe
   }
 
   // Full-page navigations are fetched here, so the toolbar can be added and
-  // redirects kept inside the time machine. Everything else is a plain rewrite.
+  // redirects kept inside the time machine.
   const destination = req.headers.get("sec-fetch-dest");
   const accept = req.headers.get("accept") ?? "";
   const isDocument =
@@ -355,29 +366,47 @@ export async function route(req: RouteRequest, deps: RouteDeps): Promise<RouteRe
     responseHeaders["x-wayback-live-from"] = labelForInterval(resolution.from, resolution.to ?? null);
   }
 
-  if (!isDocument) {
+  // Data requests are fetched too, so that a cookie set by old code is dropped
+  // before it reaches the browser. A rewrite cannot remove a response header.
+  const isData =
+    !isDocument &&
+    !allowCredentials &&
+    (req.method === "GET" || req.method === "HEAD") &&
+    !PASSIVE_DESTINATIONS.has(destination ?? "") &&
+    !req.headers.has("range") &&
+    !accept.includes("text/event-stream");
+
+  if (!isDocument && !isData) {
     return { kind: "rewrite", url: target, requestHeaders: upstreamHeaders, responseHeaders };
   }
 
-  // Wayback fetches the document itself, so it sends a minimal, explicit header set.
-  const documentHeaders = new Headers();
-  for (const name of DOCUMENT_HEADERS) {
-    const value = req.headers.get(name);
-    if (value) documentHeaders.set(name, value);
-  }
-  if (allowCredentials) {
-    for (const name of CREDENTIAL_HEADERS) {
+  let fetchHeaders: Headers;
+  if (isDocument) {
+    // A minimal, explicit header set for pages.
+    fetchHeaders = new Headers();
+    for (const name of DOCUMENT_HEADERS) {
       const value = req.headers.get(name);
-      if (value) documentHeaders.set(name, value);
+      if (value) fetchHeaders.set(name, value);
     }
+    if (allowCredentials) {
+      for (const name of CREDENTIAL_HEADERS) {
+        const value = req.headers.get(name);
+        if (value) fetchHeaders.set(name, value);
+      }
+    }
+    fetchHeaders.set("x-vercel-protection-bypass", project.bypassSecret);
+  } else {
+    // Everything the app's own code sent (framework headers included), minus
+    // credentials and platform headers, which `sanitizeHeaders` already removed.
+    fetchHeaders = upstreamHeaders;
+    for (const name of FETCH_UNSAFE_HEADERS) fetchHeaders.delete(name);
   }
-  documentHeaders.set("x-vercel-protection-bypass", project.bypassSecret);
-  // Ask for an uncompressed body so the HTML can be read as it streams.
-  documentHeaders.set("accept-encoding", "identity");
+  // Ask for an uncompressed body so it can be passed on as it streams.
+  fetchHeaders.set("accept-encoding", "identity");
 
   let upstream: Response;
   try {
-    upstream = await deps.fetch(target, { method: "GET", headers: documentHeaders, redirect: "manual" });
+    upstream = await deps.fetch(target, { method: req.method, headers: fetchHeaders, redirect: "manual" });
   } catch {
     return {
       kind: "response",
@@ -416,7 +445,8 @@ export async function route(req: RouteRequest, deps: RouteDeps): Promise<RouteRe
   for (const name of ["content-encoding", "content-length", "transfer-encoding", "connection"]) {
     headers.delete(name);
   }
-  // Server-set cookies from old code would land on the project's own domain.
+  // A cookie set by old code would land on the project's own domain, where
+  // today's production site would read it.
   if (!project.allowWrites) headers.delete("set-cookie");
   for (const [name, value] of Object.entries(responseHeaders)) headers.set(name, value);
   headers.set("cache-control", "private, no-store");
@@ -442,7 +472,7 @@ export async function route(req: RouteRequest, deps: RouteDeps): Promise<RouteRe
     /text\/html/i.test(contentType) && (!/charset=/i.test(contentType) || /charset=["']?utf-8/i.test(contentType));
 
   const body =
-    upstream.body && upstream.status === 200 && isUtf8Html
+    isDocument && upstream.body && upstream.status === 200 && isUtf8Html
       ? upstream.body.pipeThrough(injectBeforeBodyEnd(TOOLBAR_TAG))
       : upstream.body;
 

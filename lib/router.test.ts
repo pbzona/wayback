@@ -61,8 +61,9 @@ function req(host: string, path = "/", init: { method?: string; headers?: Record
 
 const at = (label: string) => `${label}.wayback.gonzo.phil.bingo`;
 
-/** What a browser sends for a static sub-resource and a page load. */
+/** What a browser sends for a static sub-resource, a fetch() call and a page load. */
 const asScript = { "sec-fetch-dest": "script" };
+const asFetch = { "sec-fetch-dest": "empty", accept: "*/*" };
 const asPage = { "sec-fetch-dest": "document", accept: "text/html" };
 
 // The fixed addresses of A, B and C: the moment each went live.
@@ -87,9 +88,12 @@ describe("route: which requests it handles", () => {
 });
 
 describe("route: rewrites", () => {
-  it("rewrites a sub-resource to the deployment that was live at that time", async () => {
+  it("rewrites a static sub-resource to the deployment that was live at that time", async () => {
     // 2.5 days ago, A was live.
-    const result = await route(req(at("60h-ago"), "/_next/static/app.js?v=1"), makeDeps());
+    const result = await route(
+      req(at("60h-ago"), "/_next/static/app.js?v=1", { headers: asScript }),
+      makeDeps(),
+    );
     if (result.kind !== "rewrite") throw new Error(`expected rewrite, got ${result.kind}`);
     expect(result.url).toBe(`https://${A.url}/_next/static/app.js?v=1`);
     expect(result.requestHeaders.get("x-vercel-protection-bypass")).toBe("SECRET");
@@ -100,14 +104,15 @@ describe("route: rewrites", () => {
     const d = new Date(NOW - 1.5 * DAY);
     const p = (n: number) => String(n).padStart(2, "0");
     const label = `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}t${p(d.getUTCHours())}${p(d.getUTCMinutes())}`;
-    const result = await route(req(at(label), "/api/data"), makeDeps());
-    expect(result.kind === "rewrite" && result.url).toBe(`https://${B.url}/api/data`);
+    const result = await route(req(at(label), "/app.js", { headers: asScript }), makeDeps());
+    expect(result.kind === "rewrite" && result.url).toBe(`https://${B.url}/app.js`);
   });
 
   it("resolves a deployment key and a commit prefix", async () => {
-    const byKey = await route(req(at("dpl-bbbbbbbbb"), "/x.css"), makeDeps());
+    const asStyle = { headers: { "sec-fetch-dest": "style" } };
+    const byKey = await route(req(at("dpl-bbbbbbbbb"), "/x.css", asStyle), makeDeps());
     expect(byKey.kind === "rewrite" && byKey.url).toBe(`https://${B.url}/x.css`);
-    const bySha = await route(req(at("sha-cccccccc"), "/x.css"), makeDeps());
+    const bySha = await route(req(at("sha-cccccccc"), "/x.css", asStyle), makeDeps());
     expect(bySha.kind === "rewrite" && bySha.url).toBe(`https://${C.url}/x.css`);
   });
 
@@ -115,6 +120,7 @@ describe("route: rewrites", () => {
     const result = await route(
       req(at("latest"), "/x.js", {
         headers: {
+          ...asScript,
           cookie: "session=abc",
           authorization: "Bearer user-token",
           "x-vercel-protection-bypass": "WAYBACKS-OWN-SECRET",
@@ -412,6 +418,147 @@ describe("route: a deployment that was rolled back to", () => {
     }
     expect(seen.map(([key]) => key)).toEqual(["aaaaaaaaa", "bbbbbbbbb", "aaaaaaaaa"]);
     expect(seen[2][1]).toBe(NOW - 6 * HOUR + 250);
+  });
+});
+
+describe("route: data requests", () => {
+  const apiResponse = () =>
+    new Response('{"items":[]}', {
+      headers: {
+        "content-type": "application/json",
+        "set-cookie": "session=anon; Domain=phil.bingo; Path=/",
+        etag: '"v1"',
+      },
+    });
+
+  it("fetches a fetch() call itself and drops any cookie the old code sets", async () => {
+    const fetchMock = vi.fn(async () => apiResponse());
+    const result = await route(
+      req(B_HOST, "/api/items?page=2", {
+        headers: {
+          ...asFetch,
+          cookie: "session=abc",
+          authorization: "Bearer user-token",
+          "x-vercel-oidc-token": "oidc",
+          "accept-encoding": "gzip, br",
+          "if-none-match": '"v0"',
+          rsc: "1",
+        },
+      }),
+      makeDeps({ fetch: fetchMock as unknown as typeof fetch }),
+    );
+    if (result.kind !== "response") throw new Error(`expected response, got ${result.kind}`);
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(`https://${B.url}/api/items?page=2`);
+    expect(init.method).toBe("GET");
+    expect(init.redirect).toBe("manual");
+    const sent = new Headers(init.headers);
+    expect(sent.get("x-vercel-protection-bypass")).toBe("SECRET");
+    expect(sent.get("cookie")).toBeNull();
+    expect(sent.get("authorization")).toBeNull();
+    expect(sent.get("x-vercel-oidc-token")).toBeNull();
+    // What the app's own code sent is kept, so framework requests still work.
+    expect(sent.get("rsc")).toBe("1");
+    expect(sent.get("if-none-match")).toBe('"v0"');
+    expect(sent.get("accept-encoding")).toBe("identity");
+
+    expect(result.response.status).toBe(200);
+    expect(result.response.headers.get("set-cookie")).toBeNull();
+    expect(result.response.headers.get("etag")).toBe('"v1"');
+    expect(result.response.headers.get("x-wayback-deployment")).toBe("dpl_B");
+    expect(result.response.headers.get("cache-control")).toBe("private, no-store");
+    expect(await result.response.text()).toBe('{"items":[]}');
+  });
+
+  it("never adds the toolbar to a data response, even an HTML one", async () => {
+    const html = "<html><body><p>fragment</p></body></html>";
+    const fetchMock = vi.fn(async () => new Response(html, { headers: { "content-type": "text/html" } }));
+    const result = await route(
+      req(B_HOST, "/partial", { headers: asFetch }),
+      makeDeps({ fetch: fetchMock as unknown as typeof fetch }),
+    );
+    expect(result.kind === "response" && (await result.response.text())).toBe(html);
+  });
+
+  it("treats a frame and a client with no fetch metadata the same way", async () => {
+    const clients: Record<string, string>[] = [
+      { "sec-fetch-dest": "iframe", accept: "text/html" },
+      { accept: "application/json" },
+      {},
+    ];
+    for (const headers of clients) {
+      const fetchMock = vi.fn(async () => apiResponse());
+      const result = await route(
+        req(B_HOST, "/api/items", { headers }),
+        makeDeps({ fetch: fetchMock as unknown as typeof fetch }),
+      );
+      expect(result.kind === "response" && result.response.headers.get("set-cookie")).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("forwards HEAD as HEAD", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { headers: { "set-cookie": "a=b" } }));
+    const result = await route(
+      req(B_HOST, "/api/items", { method: "HEAD", headers: asFetch }),
+      makeDeps({ fetch: fetchMock as unknown as typeof fetch }),
+    );
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.method).toBe("HEAD");
+    expect(result.kind === "response" && result.response.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("keeps redirects from an API on the same address", async () => {
+    const fetchMock = vi.fn(
+      async () => new Response(null, { status: 307, headers: { location: "https://gonzo.phil.bingo/api/v2/items" } }),
+    );
+    const result = await route(
+      req(B_HOST, "/api/items", { headers: asFetch }),
+      makeDeps({ fetch: fetchMock as unknown as typeof fetch }),
+    );
+    expect(result.kind === "response" && result.response.headers.get("location")).toBe(
+      `https://${B_HOST}/api/v2/items`,
+    );
+  });
+
+  it("leaves range requests, event streams and preflights to a plain rewrite", async () => {
+    const cases: { method?: string; headers: Record<string, string> }[] = [
+      { headers: { ...asFetch, range: "bytes=0-99" } },
+      { headers: { "sec-fetch-dest": "empty", accept: "text/event-stream" } },
+      { method: "OPTIONS", headers: asFetch },
+      { headers: { "sec-fetch-dest": "image" } },
+      { headers: { "sec-fetch-dest": "font" } },
+    ];
+    for (const init of cases) {
+      const deps = makeDeps();
+      const result = await route(req(B_HOST, "/thing", init), deps);
+      expect(result.kind, JSON.stringify(init)).toBe("rewrite");
+      expect(deps.fetch).not.toHaveBeenCalled();
+    }
+  });
+
+  it("shows the record when the deployment turns out to be gone", async () => {
+    const fetchMock = vi.fn(
+      async () => new Response("gone", { status: 404, headers: { "x-vercel-error": "DEPLOYMENT_NOT_FOUND" } }),
+    );
+    const result = await route(
+      req(B_HOST, "/api/items", { headers: asFetch }),
+      makeDeps({ fetch: fetchMock as unknown as typeof fetch }),
+    );
+    expect(result.kind === "response" && result.response.status).toBe(410);
+  });
+
+  it("rewrites, with cookies in both directions, when the project opts in to writes", async () => {
+    const registry: Registry = { version: 1, projects: [{ ...project, allowWrites: true }] };
+    const deps = makeDeps({ registry });
+    const result = await route(
+      req(B_HOST, "/api/items", { headers: { ...asFetch, cookie: "session=abc" } }),
+      deps,
+    );
+    if (result.kind !== "rewrite") throw new Error("expected rewrite");
+    expect(result.requestHeaders.get("cookie")).toBe("session=abc");
+    expect(deps.fetch).not.toHaveBeenCalled();
   });
 });
 
