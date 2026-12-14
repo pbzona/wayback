@@ -5,7 +5,7 @@
 
 import { del } from "@vercel/blob";
 import { env } from "./config";
-import { findProject, getRegistry, saveRegistry, type Registry, type TrackedProject } from "./store";
+import { findProject, getRegistry, updateRegistry, type TrackedProject } from "./store";
 import { refreshProject, type RefreshResult } from "./sync";
 import {
   addProjectDomain,
@@ -111,7 +111,7 @@ export async function onboardProject(idOrName: string): Promise<OnboardResult> {
   };
 
   // Save as soon as the secret exists, so a later failure cannot orphan it.
-  await upsert(registry, project);
+  await upsert(project);
 
   // 2. Attach the wildcard to the Wayback project.
   try {
@@ -149,7 +149,7 @@ export async function onboardProject(idOrName: string): Promise<OnboardResult> {
         });
         steps.push({ name: "DNS", status: "done", detail: `Created CNAME ${name}.${zone} → ${value}.` });
       }
-      await upsert(registry, project);
+      await upsert(project);
     } catch (error) {
       // The zone is hosted elsewhere, so Wayback cannot write to it.
       manualDns = [
@@ -185,11 +185,13 @@ export async function onboardProject(idOrName: string): Promise<OnboardResult> {
   return { project, steps, manualDns, ledger };
 }
 
-async function upsert(registry: Registry, project: TrackedProject): Promise<void> {
-  const index = registry.projects.findIndex((p) => p.id === project.id);
-  if (index >= 0) registry.projects[index] = project;
-  else registry.projects.push(project);
-  await saveRegistry(registry);
+/** Saves one project without touching anything else another writer may have changed. */
+async function upsert(project: TrackedProject): Promise<void> {
+  await updateRegistry((registry) => {
+    const index = registry.projects.findIndex((p) => p.id === project.id);
+    if (index >= 0) registry.projects[index] = { ...project };
+    else registry.projects.push({ ...project });
+  });
 }
 
 /** Undoes everything onboarding did for one project. */
@@ -221,8 +223,9 @@ export async function offboardProject(idOrName: string): Promise<Step[]> {
   );
   await attempt("Ledger", "Deleted the ledger.", () => del(`ledgers/${project.id}.json`));
 
-  registry.projects = registry.projects.filter((p) => p.id !== project.id);
-  await saveRegistry(registry);
+  await updateRegistry((current) => {
+    current.projects = current.projects.filter((p) => p.id !== project.id);
+  });
   return steps;
 }
 
@@ -240,8 +243,9 @@ export async function ensureWebhook(origin: string): Promise<Step> {
   const url = new URL("/api/webhook", origin);
   if (bypass) url.searchParams.set("x-vercel-protection-bypass", bypass);
   const created = await createWebhook(url.toString());
-  registry.webhook = { id: created.id, secret: created.secret, url: `${origin}/api/webhook` };
-  await saveRegistry(registry);
+  await updateRegistry((current) => {
+    current.webhook = { id: created.id, secret: created.secret, url: `${origin}/api/webhook` };
+  });
   return {
     name: "Webhook",
     status: "done",
@@ -253,7 +257,8 @@ export async function removeWebhook(): Promise<Step> {
   const registry = await getRegistry({ fresh: true });
   if (!registry.webhook) return { name: "Webhook", status: "skipped", detail: "None registered." };
   await deleteWebhook(registry.webhook.id);
-  delete registry.webhook;
-  await saveRegistry(registry);
+  await updateRegistry((current) => {
+    delete current.webhook;
+  });
   return { name: "Webhook", status: "done", detail: "Deleted." };
 }

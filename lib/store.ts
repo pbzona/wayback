@@ -3,8 +3,9 @@
  * ledger file per tracked project. Nothing here holds page content.
  */
 
-import { get, put } from "@vercel/blob";
-import { emptyLedger, type Ledger } from "./ledger";
+import { BlobError, BlobPreconditionFailedError, get, put } from "@vercel/blob";
+import { casUpdate, strongEtag, type CasBackend, type Versioned } from "./cas";
+import { emptyLedger, ledgerChanged, type Ledger } from "./ledger";
 
 export type TrackedProject = {
   id: string;
@@ -40,29 +41,60 @@ const ledgerPath = (projectId: string) => `ledgers/${projectId}.json`;
 const TTL_MS = 30_000;
 const cache = new Map<string, { value: unknown; expires: number }>();
 
+/** Reads from origin storage, so a write made a moment ago is visible. */
+async function readVersioned<T>(path: string): Promise<Versioned<T | null>> {
+  const result = await get(path, { access: "private", useCache: false });
+  if (!result || result.statusCode !== 200) return { value: null, etag: null };
+  const value = JSON.parse(await new Response(result.stream).text()) as T;
+  return { value, etag: strongEtag(result.blob.etag) };
+}
+
 async function readJson<T>(path: string, fresh: boolean): Promise<T | null> {
   const hit = cache.get(path);
   if (!fresh && hit && hit.expires > Date.now()) return hit.value as T | null;
-
-  // useCache: false reads from origin storage, so a write is visible at once.
-  const result = await get(path, { access: "private", useCache: false });
-  let value: T | null = null;
-  if (result && result.statusCode === 200) {
-    value = JSON.parse(await new Response(result.stream).text()) as T;
-  }
+  const { value } = await readVersioned<T>(path);
   cache.set(path, { value, expires: Date.now() + TTL_MS });
   return value;
 }
 
-async function writeJson(path: string, value: unknown): Promise<void> {
-  await put(path, JSON.stringify(value), {
-    access: "private",
-    allowOverwrite: true,
-    addRandomSuffix: false,
-    contentType: "application/json",
-    cacheControlMaxAge: 60,
-  });
-  cache.set(path, { value, expires: Date.now() + TTL_MS });
+/** Blob refuses a write whose `ifMatch` is stale, or a create of a file that now exists. */
+function isWriteConflict(error: unknown): boolean {
+  if (error instanceof BlobPreconditionFailedError) return true;
+  return error instanceof BlobError && /already exists/i.test(error.message);
+}
+
+/**
+ * The only way anything is written. Reads the file, applies `mutate` and writes
+ * the result on the condition that the file has not changed since the read. If
+ * another writer got there first, `mutate` runs again on the newer version, so
+ * two writers can never overwrite each other. See `cas.ts`.
+ */
+async function updateJson<T>(
+  path: string,
+  empty: () => T,
+  mutate: (current: T) => T | undefined,
+): Promise<{ value: T; written: boolean }> {
+  const backend: CasBackend<T> = {
+    async read() {
+      const { value, etag } = await readVersioned<T>(path);
+      return { value: value ?? empty(), etag };
+    },
+    async write(value, etag) {
+      await put(path, JSON.stringify(value), {
+        access: "private",
+        addRandomSuffix: false,
+        contentType: "application/json",
+        cacheControlMaxAge: 60,
+        // An existing file is replaced only if it is still the version that was
+        // read. A new file is created only if nobody else has created it.
+        ...(etag === null ? { allowOverwrite: false } : { ifMatch: etag }),
+      });
+    },
+    isConflict: isWriteConflict,
+  };
+  const result = await casUpdate(backend, mutate);
+  cache.set(path, { value: result.value, expires: Date.now() + TTL_MS });
+  return result;
 }
 
 export async function getRegistry(opts: { fresh?: boolean } = {}): Promise<Registry> {
@@ -70,8 +102,20 @@ export async function getRegistry(opts: { fresh?: boolean } = {}): Promise<Regis
   return stored ?? { version: 1, projects: [] };
 }
 
-export function saveRegistry(registry: Registry): Promise<void> {
-  return writeJson(REGISTRY_PATH, registry);
+/**
+ * Changes the registry. `change` edits the registry it is given in place. It
+ * can run more than once, so it must not do anything else.
+ */
+export async function updateRegistry(change: (registry: Registry) => void): Promise<Registry> {
+  const { value } = await updateJson<Registry>(
+    REGISTRY_PATH,
+    () => ({ version: 1, projects: [] }),
+    (registry) => {
+      change(registry);
+      return registry;
+    },
+  );
+  return value;
 }
 
 export async function getLedger(projectId: string, opts: { fresh?: boolean } = {}): Promise<Ledger> {
@@ -79,8 +123,25 @@ export async function getLedger(projectId: string, opts: { fresh?: boolean } = {
   return stored ?? emptyLedger(projectId);
 }
 
-export function saveLedger(ledger: Ledger): Promise<void> {
-  return writeJson(ledgerPath(ledger.projectId), ledger);
+/**
+ * Changes a project's ledger. `change` returns the next ledger from the stored
+ * one and must be pure, because it runs again if another writer saved first.
+ * Nothing is written if the result is the same history.
+ */
+export async function updateLedger(
+  projectId: string,
+  change: (stored: Ledger) => Ledger,
+  now: number = Date.now(),
+): Promise<{ ledger: Ledger; changed: boolean }> {
+  const { value, written } = await updateJson<Ledger>(
+    ledgerPath(projectId),
+    () => emptyLedger(projectId),
+    (stored) => {
+      const next = change(stored);
+      return ledgerChanged(stored, next) ? { ...next, updatedAt: now } : undefined;
+    },
+  );
+  return { ledger: value, changed: written };
 }
 
 export function findProjectBySuffix(registry: Registry, suffix: string) {

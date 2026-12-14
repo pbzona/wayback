@@ -1,8 +1,8 @@
 /** Refreshes a project's ledger from the Vercel API. */
 
-import { addEvent, ledgerChanged, mergeSnapshot, type Ledger, type LedgerEvent, type SnapshotDeployment } from "./ledger";
+import { addEvent, mergeSnapshot, type Ledger, type LedgerEvent, type SnapshotDeployment } from "./ledger";
 import { toSnapshotDeployment } from "./snapshot";
-import { getLedger, getRegistry, saveLedger, type TrackedProject } from "./store";
+import { getRegistry, updateLedger, type TrackedProject } from "./store";
 import { getProject, hasApiAccess, listProductionDeployments, type ApiDeployment } from "./vercel";
 
 export type RefreshResult = {
@@ -22,8 +22,7 @@ export async function refreshProject(
   project: TrackedProject,
   extraEvent?: LedgerEvent,
 ): Promise<RefreshResult> {
-  const [stored, listing, apiProject] = await Promise.all([
-    getLedger(project.id, { fresh: true }),
+  const [listing, apiProject] = await Promise.all([
     listProductionDeployments(project.id),
     getProject(project.id),
   ]);
@@ -33,17 +32,23 @@ export async function refreshProject(
     .filter((d): d is SnapshotDeployment => d !== null);
 
   const now = Date.now();
-  let next: Ledger = mergeSnapshot(stored, {
-    deployments,
-    complete: listing.complete,
-    // With a webhook event in hand, that event is the better record of the change.
-    currentProductionId: extraEvent ? undefined : apiProject.targets?.production?.id,
+  // Applied to whatever is stored at the moment of writing, not to a copy read
+  // earlier, so an event a webhook saved in the meantime is kept.
+  const { ledger: next, changed } = await updateLedger(
+    project.id,
+    (stored) => {
+      let merged: Ledger = mergeSnapshot(stored, {
+        deployments,
+        complete: listing.complete,
+        // With a webhook event in hand, that event is the better record of the change.
+        currentProductionId: extraEvent ? undefined : apiProject.targets?.production?.id,
+        now,
+      });
+      if (extraEvent && merged.deployments[extraEvent.id]) merged = addEvent(merged, extraEvent);
+      return merged;
+    },
     now,
-  });
-  if (extraEvent && next.deployments[extraEvent.id]) next = addEvent(next, extraEvent);
-
-  const changed = ledgerChanged(stored, next);
-  if (changed) await saveLedger({ ...next, updatedAt: now });
+  );
 
   return {
     project: project.name,
@@ -73,16 +78,8 @@ export type WebhookChange =
   | { kind: "rollback"; at: number; toDeploymentId: string }
   | { kind: "deleted"; at: number; deploymentId: string };
 
-/**
- * Applies a webhook to the ledger. A promotion's payload carries everything the
- * ledger stores, so this works even when Wayback has no API token. With a
- * token, a full refresh then fills in anything the payload left out.
- */
-export async function applyWebhookChange(
-  project: TrackedProject,
-  change: WebhookChange,
-): Promise<{ changed: boolean; refreshed: boolean }> {
-  const stored = await getLedger(project.id, { fresh: true });
+/** What a webhook does to a ledger. Pure: it may run again on a newer copy. */
+export function applyChange(stored: Ledger, project: TrackedProject, change: WebhookChange): Ledger {
   let next: Ledger = stored;
 
   if (change.kind === "promoted") {
@@ -113,8 +110,19 @@ export async function applyWebhookChange(
     }
   }
 
-  const changed = ledgerChanged(stored, next);
-  if (changed) await saveLedger({ ...next, updatedAt: Date.now() });
+  return next;
+}
+
+/**
+ * Applies a webhook to the ledger. A promotion's payload carries everything the
+ * ledger stores, so this works even when Wayback has no API token. With a
+ * token, a full refresh then fills in anything the payload left out.
+ */
+export async function applyWebhookChange(
+  project: TrackedProject,
+  change: WebhookChange,
+): Promise<{ changed: boolean; refreshed: boolean }> {
+  const { changed } = await updateLedger(project.id, (stored) => applyChange(stored, project, change));
 
   if (!hasApiAccess()) return { changed, refreshed: false };
   const refreshed = await refreshProject(project);
