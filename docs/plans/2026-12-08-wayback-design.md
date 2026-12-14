@@ -13,9 +13,12 @@ Give every past production deployment of a Vercel project a permanent, date-addr
 3. **Rewrites, not aliases.** Aliasing an old deployment can exempt it from retention.
 4. **Hostnames under each project's own domain**: `<when>.wayback.<production host>`. One wildcard domain per tracked project is attached to the Wayback project. This was chosen as more intuitive than a dedicated domain. The cost is that old pages are same-site with production.
 5. **The bypass header is set explicitly on every upstream request.** Each tracked project gets its own Protection Bypass for Automation secret.
-6. **Read-only and team-only by default.** Only `GET`, `HEAD` and `OPTIONS` are forwarded; cookies and `Authorization` are removed.
+6. **No writes or credentials forwarded, and team-only, by default.** Only `GET`, `HEAD` and `OPTIONS` are forwarded; cookies and `Authorization` are removed from requests, and `Set-Cookie` from responses the router fetches. This is risk reduction, not a sandbox: a `GET` handler can still change data, and page scripts can call production directly.
 7. **Do not rebuild what Vercel already has.** Wayback adds date-addressed routing and nothing else. Where the Vercel dashboard already shows something, such as the list of deployments with their commits and authors, Wayback leaves it out, even if that makes it feel less complete.
 8. **The API token is optional.** The CLI uses the `vercel` login. Routing needs only Blob, and the webhook carries enough to update the ledger.
+9. **Every write is conditional.** The ledger and registry are read, changed and written with Blob's `ifMatch` on the ETag that was read; a refused write re-applies the change to the newer version. A file of about 1 KB or more is read back with a weak ETag (`W/"..."`), which `ifMatch` never accepts, so the marker is removed first. This was found by racing writers against the real store; small test files do not show it.
+10. **Links between deployments go by time, not by deployment.** The toolbar and tombstones link to the first whole second of a stretch of history (`labelForInterval`). A `dpl-<key>` link cannot tell apart the two stretches of a deployment that was rolled back to, and stepping "older" across a rollback would loop.
+11. **Relative labels are entry points.** `7d-ago`, `latest` and a date that is not over resolve differently on every request, so a page load on one is redirected to the fixed address of the stretch it resolved to. Other requests on a relative label are still answered in place, for scripts.
 
 ## The ledger
 
@@ -31,7 +34,7 @@ A deployment missing from a complete listing is marked deleted. Its events stay,
 
 ## Request handling
 
-Sub-resources are rewritten with `NextResponse.rewrite`. Full-page navigations are fetched by the middleware so it can add the toolbar, drop `Set-Cookie`, keep same-host redirects inside the point in time, and turn Vercel's `DEPLOYMENT_NOT_FOUND` into a tombstone when the ledger lags.
+Static sub-resources (by `Sec-Fetch-Dest`: script, style, image, font, audio, video, track, manifest), range requests and event streams are rewritten with `NextResponse.rewrite`. A rewrite cannot remove a response header, so everything else is fetched by the middleware: full-page navigations, `fetch` and XHR calls, frames, and clients that send no fetch metadata. For those it drops `Set-Cookie`, keeps same-host redirects inside the point in time, and turns Vercel's `DEPLOYMENT_NOT_FOUND` into a tombstone when the ledger lags. Pages also get the toolbar. Fetched requests carry only headers the router built, so the removal of the visitor's cookies does not depend on how a rewrite forwards headers.
 
 `skipProxyUrlNormalize` is on so that client-side navigations inside a tracked Next.js app reach the old deployment unchanged.
 

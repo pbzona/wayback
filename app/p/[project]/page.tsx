@@ -79,7 +79,7 @@ async function Project({ params }: { params: PageProps<"/p/[project]">["params"]
           <p className="text-copy-14 text-gray-900">
             {history.length} production changes recorded
             {ledger.updatedAt > 0 && <> · updated {ago(ledger.updatedAt, now)}</>}
-            {!project.allowWrites && <> · read-only, cookies stripped</>}
+            {!project.allowWrites && <> · no writes or cookies forwarded</>}
           </p>
         </div>
         {canManage() && (
