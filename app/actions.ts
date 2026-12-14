@@ -27,7 +27,9 @@ export async function addProjectAction(_prev: ActionState, formData: FormData): 
     refresh();
     return {
       ok: !result.steps.some((s) => s.status === "failed"),
-      message: `${result.project.name} is tracked at ${result.project.domain}.`,
+      message: result.tails[0]
+        ? `${result.project.name} is tracked at <when>${result.tails[0]}.`
+        : `${result.project.name} is tracked.`,
       steps: result.steps,
       manualDns: result.manualDns,
     };

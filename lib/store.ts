@@ -10,15 +10,24 @@ import { emptyLedger, ledgerChanged, type Ledger } from "./ledger";
 export type TrackedProject = {
   id: string;
   name: string;
-  /** The project's own production host, `gonzo.phil.bingo`. */
+  /** The host visitors use for production, `gonzo.phil.bingo`. */
   host: string;
-  /** Everything after the "when" label, `wayback.gonzo.phil.bingo`. */
-  suffix: string;
+  /**
+   * The project's label in hostnames on the shared domain:
+   * `<when>--<slug>.<shared domain>`. Absent until a shared domain is set up.
+   */
+  slug?: string;
+  /**
+   * The next four are set only for a project that also has hostnames under
+   * its own domain, `<when>.wayback.gonzo.phil.bingo`. See `address.ts`.
+   */
+  /** Everything after the "when" label and its dot, `wayback.gonzo.phil.bingo`. */
+  suffix?: string;
   /** The wildcard attached to the Wayback project, `*.wayback.gonzo.phil.bingo`. */
-  domain: string;
-  /** The DNS zone the wildcard lives in, `phil.bingo`. */
-  zone: string;
-  /** The DNS record Wayback created, if it had to create one. */
+  domain?: string;
+  /** The DNS zone that wildcard lives in, `phil.bingo`. */
+  zone?: string;
+  /** The DNS record Wayback created for it, if it had to create one. */
   dnsRecordId?: string;
   /** Protection Bypass for Automation secret created for Wayback on that project. */
   bypassSecret: string;
@@ -28,9 +37,20 @@ export type TrackedProject = {
   addedAt: number;
 };
 
+/** The one domain whose wildcard serves every project's dated hostnames. */
+export type HostDomain = {
+  /** `wayback.example`. Hostnames are `<when>--<slug>.wayback.example`. */
+  domain: string;
+  /** The DNS zone it lives in. */
+  zone: string;
+  /** The DNS record Wayback created for the wildcard, if it had to create one. */
+  dnsRecordId?: string;
+};
+
 export type Registry = {
   version: 1;
   projects: TrackedProject[];
+  hostDomain?: HostDomain;
   webhook?: { id: string; secret: string; url: string };
 };
 

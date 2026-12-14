@@ -10,7 +10,14 @@ import { intervals, resolve, type Interval, type Ledger } from "./ledger";
 import { formatUtc, noticeResponse, type NoticeFact, type NoticeLink } from "./notice";
 import type { Registry, TrackedProject } from "./store";
 import { CONTEXT_PATH, TOOLBAR_PATH, TOOLBAR_SCRIPT, TOOLBAR_TAG, type ToolbarContext } from "./toolbar";
-import { isRelative, labelForInterval, parseWhen, splitWaybackHost, type When } from "./when";
+import {
+  isRelative,
+  labelForInterval,
+  looksLikeWaybackHost,
+  parseWhen,
+  splitWaybackHost,
+  type When,
+} from "./when";
 
 export type RouteDeps = {
   getRegistry: () => Promise<Registry>;
@@ -82,8 +89,8 @@ function sanitizeHeaders(source: Headers, allowCredentials: boolean): Headers {
  * deployments use this and never `dpl-<key>`: a deployment that was rolled back
  * to has two stretches, and its key alone cannot say which one is meant.
  */
-const intervalHost = (it: { from: number; to: number | null }, project: TrackedProject) =>
-  `${labelForInterval(it.from, it.to)}.${project.suffix}`;
+const intervalHost = (it: { from: number; to: number | null }, tail: string) =>
+  `${labelForInterval(it.from, it.to)}${tail}`;
 
 function commitUrl(dep: { repoUrl?: string; sha?: string }): string | undefined {
   return dep.repoUrl && dep.sha ? `${dep.repoUrl}/commit/${dep.sha}` : undefined;
@@ -116,22 +123,29 @@ function describeWhen(when: When): string {
 
 export async function route(req: RouteRequest, deps: RouteDeps): Promise<RouteResult> {
   const hostHeader = req.headers.get("host") ?? req.headers.get("x-forwarded-host");
-  const split = splitWaybackHost(hostHeader);
+  // Most requests are for the Wayback UI itself. Let those through without
+  // reading the registry.
+  if (!looksLikeWaybackHost(hostHeader)) return { kind: "pass" };
+
+  const registry = await deps.getRegistry();
+  const split = splitWaybackHost(hostHeader, registry.hostDomain?.domain);
   if (!split) return { kind: "pass" };
 
   const url = new URL(req.url);
   const timelineFor = (name: string) => `${deps.uiOrigin}/p/${encodeURIComponent(name)}`;
 
-  const registry = await deps.getRegistry();
-  const project = registry.projects.find((p) => p.suffix === split.suffix);
+  const project: TrackedProject | undefined =
+    split.form === "shared"
+      ? registry.projects.find((p) => p.slug === split.slug)
+      : registry.projects.find((p) => p.suffix === split.suffix);
   if (!project) {
     return {
       kind: "response",
       response: noticeResponse({
         status: 404,
         kicker: "Unknown project",
-        title: `${split.projectHost} is not tracked`,
-        body: "Wayback has no project with this domain. Add it from the Wayback dashboard.",
+        title: `${split.form === "shared" ? split.slug : split.projectHost} is not tracked`,
+        body: "Wayback has no project at this address. Add it from the Wayback dashboard.",
         links: deps.uiOrigin ? [{ label: "Open Wayback", href: deps.uiOrigin }] : [],
       }),
     };
@@ -160,11 +174,11 @@ export async function route(req: RouteRequest, deps: RouteDeps): Promise<RouteRe
         title: `"${split.label}" is not a time Wayback understands`,
         body: "Use a UTC date or time, a relative time, a deployment or a commit.",
         facts: [
-          { label: "Date", value: `2026-12-01.${project.suffix}`, mono: true },
-          { label: "Time (UTC)", value: `2026-12-01t1432.${project.suffix}`, mono: true },
-          { label: "Relative", value: `7d-ago.${project.suffix}`, mono: true },
-          { label: "Deployment", value: `dpl-<key>.${project.suffix}`, mono: true },
-          { label: "Commit", value: `sha-<hash>.${project.suffix}`, mono: true },
+          { label: "Date", value: `2026-12-01${split.tail}`, mono: true },
+          { label: "Time (UTC)", value: `2026-12-01t1432${split.tail}`, mono: true },
+          { label: "Relative", value: `7d-ago${split.tail}`, mono: true },
+          { label: "Deployment", value: `dpl-<key>${split.tail}`, mono: true },
+          { label: "Commit", value: `sha-<hash>${split.tail}`, mono: true },
         ],
         links: [{ label: "Open timeline", href: timelineFor(project.name) }],
       }),
@@ -211,7 +225,7 @@ export async function route(req: RouteRequest, deps: RouteDeps): Promise<RouteRe
             ? [
                 {
                   label: "Go to the oldest deployment",
-                  href: `https://${intervalHost(earliest, project)}${url.pathname}${url.search}`,
+                  href: `https://${intervalHost(earliest, split.tail)}${url.pathname}${url.search}`,
                 },
               ]
             : []),
@@ -230,7 +244,8 @@ export async function route(req: RouteRequest, deps: RouteDeps): Promise<RouteRe
     const context: ToolbarContext = {
       project: project.name,
       host: project.host,
-      suffix: project.suffix,
+      // Links from the bar stay on the form of address the visitor came in on.
+      tail: split.tail,
       timeline: timelineFor(project.name),
       current: {
         key: dep.key,
@@ -278,13 +293,13 @@ export async function route(req: RouteRequest, deps: RouteDeps): Promise<RouteRe
     if (older) {
       links.push({
         label: `← ${formatUtc(older.from).slice(0, 16)}`,
-        href: `https://${intervalHost(older, project)}${tail}`,
+        href: `https://${intervalHost(older, split.tail)}${tail}`,
       });
     }
     if (newer) {
       links.push({
         label: `${formatUtc(newer.from).slice(0, 16)} →`,
-        href: `https://${intervalHost(newer, project)}${tail}`,
+        href: `https://${intervalHost(newer, split.tail)}${tail}`,
       });
     }
     links.push({ label: "Open timeline", href: timelineFor(project.name) });
@@ -341,7 +356,7 @@ export async function route(req: RouteRequest, deps: RouteDeps): Promise<RouteRe
         response: new Response(null, {
           status: 302,
           headers: {
-            location: `https://${label}.${project.suffix}${url.pathname}${url.search}`,
+            location: `https://${label}${split.tail}${url.pathname}${url.search}`,
             "cache-control": "private, no-store",
             "x-wayback-deployment": dep.id,
             "x-robots-tag": "noindex, nofollow",
@@ -460,7 +475,7 @@ export async function route(req: RouteRequest, deps: RouteDeps): Promise<RouteRe
       const own = new Set([dep.url, project.host, `www.${project.host}`, project.host.replace(/^www\./, "")]);
       if (own.has(dest.hostname)) {
         dest.protocol = "https:";
-        dest.host = split.label + "." + split.suffix;
+        dest.host = split.label + split.tail;
         headers.set("location", dest.toString());
       }
     } catch {

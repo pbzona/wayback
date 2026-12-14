@@ -1,14 +1,17 @@
 /**
- * Parsing of the "when" label: the first DNS label of a Wayback hostname.
+ * Parsing of the "when" label: the first part of a dated hostname.
  *
- *   2026-12-01.wayback.gonzo.phil.bingo          end of that UTC day
- *   2026-12-01t1432.wayback.gonzo.phil.bingo     that UTC minute
- *   2026-12-01t143205.wayback.gonzo.phil.bingo   that UTC second
- *   2026-12-01t143205123.wayback.gonzo.phil.bingo  that UTC millisecond
- *   7d-ago.wayback.gonzo.phil.bingo              relative to now (m, h, d, w)
- *   dpl-kyppdhqrj.wayback.gonzo.phil.bingo       one exact deployment
- *   sha-ad108fe.wayback.gonzo.phil.bingo         the deployment built from a commit
- *   latest.wayback.gonzo.phil.bingo              whatever is live now
+ *   2026-12-01--gonzo.wayback.example            end of that UTC day
+ *   2026-12-01t1432--gonzo.wayback.example       that UTC minute
+ *   2026-12-01t143205--gonzo.wayback.example     that UTC second
+ *   2026-12-01t143205123--gonzo.wayback.example  that UTC millisecond
+ *   7d-ago--gonzo.wayback.example                relative to now (m, h, d, w)
+ *   dpl-kyppdhqrj--gonzo.wayback.example         one exact deployment
+ *   sha-ad108fe--gonzo.wayback.example           the deployment built from a commit
+ *   latest--gonzo.wayback.example                whatever is live now
+ *
+ * The same labels work under a project's own domain, as
+ * `2026-12-01.wayback.gonzo.example.com`. See `address.ts` for the two forms.
  *
  * DNS labels are case-insensitive and limited to letters, digits and hyphens,
  * which is why times use `t1432` and not `T14:32`.
@@ -109,16 +112,51 @@ export function labelForInterval(from: number, to: number | null): string {
   return labelForInstant(from) + String(new Date(from).getUTCMilliseconds()).padStart(3, "0");
 }
 
+export type WaybackHost = {
+  /** The first part of the hostname: a date, a time, `7d-ago`, `dpl-<key>` and so on. */
+  label: string;
+  /** Everything after the label, separator included. The hostname is `label + tail`. */
+  tail: string;
+} & (
+  | { form: "shared"; slug: string }
+  | { form: "own"; suffix: string; projectHost: string }
+);
+
 /**
- * Splits a Wayback hostname into the "when" label and the tracked project's host.
- * Returns null for any hostname that is not a Wayback hostname, such as the UI's own.
+ * A cheap test for "this might be a dated hostname", used to let requests for
+ * the Wayback UI through without reading anything. It can say yes to a host
+ * that `splitWaybackHost` then rejects, and never the other way round.
  */
-export function splitWaybackHost(
-  rawHost: string | null,
-): { label: string; projectHost: string; suffix: string } | null {
+export function looksLikeWaybackHost(rawHost: string | null): boolean {
+  if (!rawHost) return false;
+  const host = rawHost.toLowerCase();
+  return host.includes(".wayback.") || host.split(".")[0].includes("--");
+}
+
+/**
+ * Splits a dated hostname into the "when" label and the project it names.
+ * See `address.ts` for the two forms. `hostDomain` is the shared domain, if one
+ * is set up. Returns null for any other hostname, such as the UI's own.
+ */
+export function splitWaybackHost(rawHost: string | null, hostDomain?: string): WaybackHost | null {
   if (!rawHost) return null;
   const host = rawHost.toLowerCase().replace(/:\d+$/, "");
+
+  if (hostDomain && (host === hostDomain || host.endsWith(`.${hostDomain}`))) {
+    const first = host.slice(0, Math.max(0, host.length - hostDomain.length - 1));
+    // The label never contains `--`, so the first one is the separator.
+    const at = first.indexOf("--");
+    if (/^[a-z0-9-]+$/.test(first) && at > 0 && at + 2 < first.length) {
+      const slug = first.slice(at + 2);
+      return { form: "shared", label: first.slice(0, at), slug, tail: `--${slug}.${hostDomain}` };
+    }
+    // Anything else on the shared domain is the UI's, even if the domain is
+    // named `wayback.example` and so looks like the other form.
+    return null;
+  }
+
   const m = /^([a-z0-9-]+)\.wayback\.(.+)$/.exec(host);
   if (!m) return null;
-  return { label: m[1], projectHost: m[2], suffix: `wayback.${m[2]}` };
+  const suffix = `wayback.${m[2]}`;
+  return { form: "own", label: m[1], projectHost: m[2], suffix, tail: `.${suffix}` };
 }

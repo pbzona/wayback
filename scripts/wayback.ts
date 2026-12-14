@@ -3,7 +3,9 @@
  * Vercel API through your `vercel` CLI login, so it needs no API token.
  *
  *   pnpm wayback init --domain wayback.example.com   one-time project setup
+ *   pnpm wayback domain wayback.example.com          serve <when>--<project>.wayback.example.com
  *   pnpm wayback add <project> [<project> ...]       track projects
+ *   pnpm wayback add <project> --own-domain          ...and also under the project's own domain
  *   pnpm wayback refresh [<project>]                 re-read production history
  *   pnpm wayback remove <project>                    stop tracking, undo setup
  *   pnpm wayback webhook                             register the team webhook
@@ -16,7 +18,8 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { intervals } from "../lib/ledger";
-import { ensureWebhook, offboardProject, onboardProject, type Step } from "../lib/onboard";
+import { tailsFor } from "../lib/address";
+import { ensureWebhook, offboardProject, onboardProject, setHostDomain, type ManualRecord, type Step } from "../lib/onboard";
 import { findProject, getLedger, getRegistry } from "../lib/store";
 import { refreshAll, refreshProject } from "../lib/sync";
 import {
@@ -138,18 +141,33 @@ async function init(args: string[]) {
   console.log("\nDeploy to production for these to take effect: vercel deploy --prod");
 }
 
-async function add(names: string[]) {
-  if (names.length === 0) fail("Usage: pnpm wayback add <project> [<project> ...]");
+function printManualDns(records: ManualRecord[] | undefined) {
+  if (!records) return;
+  console.log("  Add these DNS records at your provider:");
+  for (const r of records) console.log(`    ${r.type}  ${r.name}  →  ${r.value}`);
+}
+
+/** Sets the one domain every project's dated hostnames are served from. */
+async function domain(args: string[]) {
+  const [name] = args.filter((arg) => !arg.startsWith("--"));
+  if (!name) fail("Usage: pnpm wayback domain <domain>");
+  const result = await setHostDomain(name);
+  printSteps(result.steps);
+  printManualDns(result.manualDns);
+  console.log(`  → https://latest--<project>.${result.hostDomain.domain}/`);
+}
+
+async function add(args: string[]) {
+  const ownDomain = args.includes("--own-domain");
+  const names = args.filter((arg) => !arg.startsWith("--"));
+  if (names.length === 0) fail("Usage: pnpm wayback add <project> [<project> ...] [--own-domain]");
   for (const name of names) {
     console.log(`\n${name}`);
     try {
-      const result = await onboardProject(name);
+      const result = await onboardProject(name, { ownDomain });
       printSteps(result.steps);
-      if (result.manualDns) {
-        console.log("  Add these DNS records at your provider:");
-        for (const r of result.manualDns) console.log(`    ${r.type}  ${r.name}  →  ${r.value}`);
-      }
-      console.log(`  → https://latest.${result.project.suffix}/`);
+      printManualDns(result.manualDns);
+      for (const tail of result.tails) console.log(`  → https://latest${tail}/`);
     } catch (error) {
       console.log(`  ✗ ${error instanceof Error ? error.message : String(error)}`);
       process.exitCode = 1;
@@ -194,13 +212,16 @@ async function list() {
   for (const project of registry.projects) {
     const history = intervals(await getLedger(project.id, { fresh: true }));
     const gone = history.filter((it) => it.dep.deletedAt !== undefined).length;
-    console.log(`${project.name}  <when>.${project.suffix}  ${history.length} changes, ${gone} deleted`);
+    const tails = tailsFor(project, registry.hostDomain?.domain);
+    const where = tails.length > 0 ? tails.map((tail) => `<when>${tail}`).join("  ") : "(no address yet)";
+    console.log(`${project.name}  ${where}  ${history.length} changes, ${gone} deleted`);
   }
+  console.log(registry.hostDomain ? `shared domain ${registry.hostDomain.domain}` : "no shared domain set");
   console.log(registry.webhook ? `webhook ${registry.webhook.id}` : "no webhook registered");
 }
 
 const [command, ...rest] = process.argv.slice(2);
-const commands: Record<string, (args: string[]) => Promise<void>> = { init, add, refresh, remove, webhook, list };
+const commands: Record<string, (args: string[]) => Promise<void>> = { init, domain, add, refresh, remove, webhook, list };
 const run = commands[command ?? ""];
 if (!run) {
   fail(`Usage: pnpm wayback <${Object.keys(commands).join("|")}>`);

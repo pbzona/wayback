@@ -3,6 +3,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { AddProjectForm, RegisterWebhookButton } from "@/components/action-forms";
 import { ChangeSparkline, StatusDot, TimelineMotif, When } from "@/components/visuals";
+import { tailsFor } from "@/lib/address";
 import { adminEnabled, canManage } from "@/lib/admin";
 import { ago, duration } from "@/lib/format";
 import { intervals } from "@/lib/ledger";
@@ -25,7 +26,7 @@ export default function Home() {
       <section className="flex flex-col gap-4">
         <h1 className="text-heading-32">Open production as it was</h1>
         <p className="text-copy-16 text-gray-900">
-          Put a date in front of a project&apos;s domain and Wayback sends you to the deployment that
+          Put a date in front of a project&apos;s name and Wayback sends you to the deployment that
           was live then. It routes to deployments Vercel still retains and keeps no copy of your
           site, so a deployment the retention policy has deleted shows a record of what it was, not
           the page.
@@ -47,10 +48,9 @@ export default function Home() {
           <div className="flex flex-col gap-2">
             <h2 className="text-heading-20">Track a project</h2>
             <p className="text-copy-16 text-gray-900">
-              Wayback creates a bypass secret on the project, attaches{" "}
-              <span className="text-label-14-mono text-gray-1000">*.wayback.&lt;its domain&gt;</span> to
-              itself, adds the DNS record if the domain is on Vercel DNS, and records the
-              project&apos;s production history.
+              Wayback creates a bypass secret on the project and records its production history.
+              Its addresses are covered by one shared wildcard, so there is no domain or DNS to
+              set up.
             </p>
           </div>
           {canManage() ? (
@@ -84,7 +84,7 @@ export default function Home() {
               <span className="text-copy-16 text-gray-900">{f.label}</span>
               <span className="text-label-14-mono sm:whitespace-nowrap">
                 <span className="text-gray-1000">{f.example}</span>
-                <span className="text-gray-900">.wayback.&lt;domain&gt;</span>
+                <span className="text-gray-900">--&lt;project&gt;.&lt;domain&gt;</span>
               </span>
             </div>
           ))}
@@ -105,6 +105,8 @@ async function loadProjects() {
       const retained = list.filter((it) => it.dep.deletedAt === undefined);
       return {
         project,
+        // The preferred form of address: on the shared domain if there is one.
+        tail: tailsFor(project, registry.hostDomain?.domain)[0],
         changes: list.length,
         deleted: list.length - retained.length,
         oldest: retained[0]?.from,
@@ -146,7 +148,7 @@ async function Projects() {
   return (
     <div className="flex flex-col gap-4">
       <div className="overflow-hidden rounded-lg border border-gray-300">
-        {rows.map(({ project, changes, deleted, oldest, current, marks }, i) => (
+        {rows.map(({ project, tail, changes, deleted, oldest, current, marks }, i) => (
           <Link
             key={project.id}
             href={`/p/${project.name}`}
@@ -158,7 +160,14 @@ async function Projects() {
               <div className="flex min-w-0 flex-col gap-1">
                 <span className="text-heading-16">{project.name}</span>
                 <span className="text-label-14-mono truncate text-gray-900">
-                  <When />.{project.suffix}
+                  {tail ? (
+                    <>
+                      <When />
+                      {tail}
+                    </>
+                  ) : (
+                    project.host
+                  )}
                 </span>
               </div>
               <span className="hidden sm:block" title="Production changes, last 30 days">

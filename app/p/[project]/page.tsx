@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { RefreshButton, RemoveButton } from "@/components/action-forms";
 import { Timeline } from "@/components/timeline";
 import { When } from "@/components/visuals";
+import { tailsFor } from "@/lib/address";
 import { canManage } from "@/lib/admin";
 import { ago } from "@/lib/format";
 import { intervals, type Interval } from "@/lib/ledger";
@@ -50,7 +51,10 @@ async function loadProject(name: string) {
     commitUrl: it.dep.repoUrl && it.dep.sha ? `${it.dep.repoUrl}/commit/${it.dep.sha}` : undefined,
   }));
 
-  return { project, ledger, now, history };
+  // Every form of address the project has, the preferred one first.
+  const tails = tailsFor(project, registry.hostDomain?.domain);
+
+  return { project, ledger, now, history, tails };
 }
 
 async function Project({ params }: { params: PageProps<"/p/[project]">["params"] }) {
@@ -59,7 +63,7 @@ async function Project({ params }: { params: PageProps<"/p/[project]">["params"]
 
   const data = await loadProject(decodeURIComponent(name));
   if (!data) notFound();
-  const { project, ledger, now, history } = data;
+  const { project, ledger, now, history, tails } = data;
 
   return (
     <div className="flex flex-col gap-10">
@@ -73,9 +77,21 @@ async function Project({ params }: { params: PageProps<"/p/[project]">["params"]
             <a href={`https://${project.host}`} target="_blank" rel="noopener" className="text-gray-1000">
               {project.host}
             </a>
-            {"  ·  "}
-            <When />.{project.suffix}
+            {tails[0] && (
+              <>
+                {"  ·  "}
+                <When />
+                {tails[0]}
+              </>
+            )}
           </p>
+          {tails.slice(1).map((tail) => (
+            <p key={tail} className="text-label-14-mono text-gray-900">
+              <span className="text-label-14">also </span>
+              <When />
+              {tail}
+            </p>
+          ))}
           <p className="text-copy-14 text-gray-900">
             {history.length} production changes recorded
             {ledger.updatedAt > 0 && <> · updated {ago(ledger.updatedAt, now)}</>}
@@ -91,14 +107,21 @@ async function Project({ params }: { params: PageProps<"/p/[project]">["params"]
       </section>
 
       <section>
-        {history.length === 0 ? (
+        {!tails[0] ? (
+          <div className="rounded-lg border border-gray-300 px-4 py-8 text-center">
+            <p className="text-copy-16 text-gray-900">
+              This project has no address yet. Run{" "}
+              <span className="text-label-14-mono text-gray-1000">pnpm wayback add {project.name}</span>.
+            </p>
+          </div>
+        ) : history.length === 0 ? (
           <div className="rounded-lg border border-gray-300 px-4 py-8 text-center">
             <p className="text-copy-16 text-gray-900">
               Nothing recorded yet. History appears after the first refresh.
             </p>
           </div>
         ) : (
-          <Timeline intervals={history} suffix={project.suffix} now={now} />
+          <Timeline intervals={history} tail={tails[0]} now={now} />
         )}
       </section>
     </div>

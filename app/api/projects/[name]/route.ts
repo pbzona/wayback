@@ -1,8 +1,10 @@
+import { tailsFor } from "@/lib/address";
 import { canManage, fromOtherOrigin, otherOriginResponse, toPublicProject } from "@/lib/admin";
 import { intervals } from "@/lib/ledger";
 import { offboardProject } from "@/lib/onboard";
 import { findProject, getLedger, getRegistry } from "@/lib/store";
 import { refreshProject } from "@/lib/sync";
+import { labelForInterval } from "@/lib/when";
 
 export const maxDuration = 60;
 
@@ -15,13 +17,16 @@ export async function GET(_request: Request, ctx: Ctx) {
   const project = findProject(registry, name);
   if (!project) return Response.json({ error: "Not tracked." }, { status: 404 });
   const ledger = await getLedger(project.id, { fresh: true });
+  const tails = tailsFor(project, registry.hostDomain?.domain);
   return Response.json({
     project: toPublicProject(project),
+    tails,
     updatedAt: ledger.updatedAt,
     intervals: intervals(ledger).map((it) => ({
       from: it.from,
       to: it.to,
-      host: `dpl-${it.dep.key}.${project.suffix}`,
+      // The fixed address of this stretch of history, if the project has an address yet.
+      host: tails[0] ? `${labelForInterval(it.from, it.to)}${tails[0]}` : null,
       deployment: it.dep,
     })),
   });

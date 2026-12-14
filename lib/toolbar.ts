@@ -16,7 +16,8 @@ export const TOOLBAR_TAG = `<script src="${TOOLBAR_PATH}" defer data-wayback></s
 export type ToolbarContext = {
   project: string;
   host: string;
-  suffix: string;
+  /** Everything after the "when" label of the hostname the page is on. */
+  tail: string;
   timeline: string;
   current: {
     key: string;
@@ -49,7 +50,7 @@ export const TOOLBAR_SCRIPT = `(() => {
     .then((ctx) => {
       if (!ctx) return;
       // By time, not by deployment: after a rollback one deployment has two stretches.
-      const hrefFor = (n) => "https://" + (n.label || "dpl-" + n.key) + "." + ctx.suffix + here();
+      const hrefFor = (n) => "https://" + (n.label || "dpl-" + n.key) + ctx.tail + here();
 
       const host = document.createElement("div");
       host.id = "wayback-toolbar";

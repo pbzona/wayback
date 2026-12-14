@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { isRelative, labelForInstant, labelForInterval, labelForMoment, parseWhen, splitWaybackHost } from "./when";
+import {
+  isRelative,
+  labelForInstant,
+  labelForInterval,
+  labelForMoment,
+  looksLikeWaybackHost,
+  parseWhen,
+  splitWaybackHost,
+} from "./when";
 
 const NOW = Date.UTC(2026, 11, 8, 12, 0, 0);
 
@@ -129,26 +137,81 @@ describe("labelForInterval", () => {
 });
 
 describe("splitWaybackHost", () => {
-  it("splits a wayback hostname", () => {
+  it("splits a hostname under a project's own domain", () => {
     expect(splitWaybackHost("2026-12-01t1432.wayback.gonzo.phil.bingo")).toEqual({
+      form: "own",
       label: "2026-12-01t1432",
       projectHost: "gonzo.phil.bingo",
       suffix: "wayback.gonzo.phil.bingo",
+      tail: ".wayback.gonzo.phil.bingo",
     });
   });
 
   it("lowercases and strips a port", () => {
     expect(splitWaybackHost("Latest.Wayback.Phil.Bingo:3000")).toEqual({
+      form: "own",
       label: "latest",
       projectHost: "phil.bingo",
       suffix: "wayback.phil.bingo",
+      tail: ".wayback.phil.bingo",
     });
   });
 
-  it("ignores hosts that are not wayback hosts", () => {
-    expect(splitWaybackHost("philswaybackmachine.dev")).toBeNull();
+  it("splits a hostname on the shared domain at the first double hyphen", () => {
+    expect(splitWaybackHost("2026-12-01t1432--gonzo.wayback.example", "wayback.example")).toEqual({
+      form: "shared",
+      label: "2026-12-01t1432",
+      slug: "gonzo",
+      tail: "--gonzo.wayback.example",
+    });
+    // Labels and project names both contain single hyphens.
+    expect(splitWaybackHost("7d-ago--mascot-origins.wayback.example:443", "wayback.example")).toMatchObject({
+      label: "7d-ago",
+      slug: "mascot-origins",
+    });
+    expect(splitWaybackHost("DPL-Abc123xyz--Gonzo.Wayback.Example", "wayback.example")).toMatchObject({
+      label: "dpl-abc123xyz",
+      slug: "gonzo",
+    });
+  });
+
+  it("only reads the shared form on the shared domain itself", () => {
+    // No shared domain set up, or a different one.
+    expect(splitWaybackHost("latest--gonzo.time.example")).toBeNull();
+    expect(splitWaybackHost("latest--gonzo.time.example", "other.example")).toBeNull();
+    // A preview deployment of Wayback whose branch name has a double hyphen.
+    expect(splitWaybackHost("wayback-git-my--branch-team.vercel.app", "wayback.example")).toBeNull();
+    // Deeper than one label, or with nothing on one side of the separator.
+    expect(splitWaybackHost("latest--gonzo.extra.wayback.example", "wayback.example")).toBeNull();
+    expect(splitWaybackHost("--gonzo.wayback.example", "wayback.example")).toBeNull();
+    expect(splitWaybackHost("latest--.wayback.example", "wayback.example")).toBeNull();
+  });
+
+  it("ignores hosts that are not dated hostnames", () => {
+    expect(splitWaybackHost("philswaybackmachine.dev", "philswaybackmachine.dev")).toBeNull();
+    expect(splitWaybackHost("www.philswaybackmachine.dev", "philswaybackmachine.dev")).toBeNull();
+    // A shared domain named `wayback.<something>` must not make its own hosts
+    // look like addresses under a project's domain.
+    expect(splitWaybackHost("www.wayback.example", "wayback.example")).toBeNull();
+    expect(splitWaybackHost("wayback.example", "wayback.example")).toBeNull();
     expect(splitWaybackHost("wayback.phil.bingo")).toBeNull();
     expect(splitWaybackHost("a.b.wayback.phil.bingo")).toBeNull();
     expect(splitWaybackHost(null)).toBeNull();
+  });
+});
+
+describe("looksLikeWaybackHost", () => {
+  it("never says no to a hostname that splitWaybackHost accepts", () => {
+    const dated = ["2026-12-01.wayback.phil.bingo", "latest--gonzo.wayback.example", "7D-AGO--Gonzo.Wayback.Example:443"];
+    for (const host of dated) {
+      expect(splitWaybackHost(host, "wayback.example"), host).not.toBeNull();
+      expect(looksLikeWaybackHost(host), host).toBe(true);
+    }
+  });
+
+  it("says no to the UI's own hosts, so they are served without reading the registry", () => {
+    for (const host of ["philswaybackmachine.dev", "www.philswaybackmachine.dev", "wayback-abc123-team.vercel.app", null]) {
+      expect(looksLikeWaybackHost(host), String(host)).toBe(false);
+    }
   });
 });

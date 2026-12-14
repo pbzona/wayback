@@ -567,6 +567,91 @@ describe("route: data requests", () => {
   });
 });
 
+describe("route: the shared domain", () => {
+  const SHARED = "wayback.example";
+  const hostDomain = { domain: SHARED, zone: SHARED };
+  // gonzo has both forms of address. solo has only the shared one, and no domain of its own.
+  const solo: TrackedProject = { id: "prj_2", name: "solo", host: "solo.vercel.app", slug: "solo", bypassSecret: "SOLO", addedAt: 0 };
+  const registry: Registry = { version: 1, hostDomain, projects: [{ ...project, slug: "gonzo" }, solo] };
+  const on = (label: string, slug = "gonzo") => `${label}--${slug}.${SHARED}`;
+
+  it("routes <when>--<project> to the same deployment as the project's own domain", async () => {
+    for (const host of [on("2026-12-06t1200"), B_HOST]) {
+      const result = await route(req(host, "/app.js", { headers: asScript }), makeDeps({ registry }));
+      expect(result.kind === "rewrite" && result.url, host).toBe(`https://${B.url}/app.js`);
+    }
+  });
+
+  it("finds a project by its label, so it needs no domain of its own", async () => {
+    const result = await route(req(on("latest", "solo"), "/app.js", { headers: asScript }), makeDeps({ registry }));
+    if (result.kind !== "rewrite") throw new Error(`expected rewrite, got ${result.kind}`);
+    expect(result.url).toBe(`https://${C.url}/app.js`);
+    expect(result.requestHeaders.get("x-vercel-protection-bypass")).toBe("SOLO");
+  });
+
+  it("returns 404 for a label that no project has", async () => {
+    const result = await route(req(on("latest", "nope")), makeDeps({ registry }));
+    if (result.kind !== "response") throw new Error("expected response");
+    expect(result.response.status).toBe(404);
+    expect(await result.response.text()).toContain("nope is not tracked");
+  });
+
+  it("keeps the redirect from a relative label on the shared domain", async () => {
+    const result = await route(req(on("latest"), "/pricing?x=1", { headers: asPage }), makeDeps({ registry }));
+    if (result.kind !== "response") throw new Error("expected response");
+    expect(result.response.status).toBe(302);
+    expect(result.response.headers.get("location")).toBe(`https://${on("2026-12-07t1200")}/pricing?x=1`);
+  });
+
+  it("keeps the bar's links, tombstone links and redirects on the shared domain", async () => {
+    const context = await route(req(on("2026-12-06t1200"), "/_wayback/context"), makeDeps({ registry }));
+    if (context.kind !== "response") throw new Error("expected response");
+    const ctx = await context.response.json();
+    expect(ctx.tail).toBe(`--gonzo.${SHARED}`);
+    expect(`${ctx.prev.label}${ctx.tail}`).toBe(on("2026-12-05t1200"));
+    expect(`${ctx.next.label}${ctx.tail}`).toBe(on("2026-12-07t1200"));
+
+    const withDeleted = mergeSnapshot(fullLedger, { deployments: [A, C], complete: true, now: NOW });
+    const tombstone = await route(
+      req(on("2026-12-06t1200"), "/pricing", { headers: asPage }),
+      makeDeps({ registry, ledger: withDeleted }),
+    );
+    if (tombstone.kind !== "response") throw new Error("expected response");
+    const html = await tombstone.response.text();
+    expect(html).toContain(`https://${on("2026-12-05t1200")}/pricing`);
+    expect(html).toContain(`https://${on("2026-12-07t1200")}/pricing`);
+    expect(html).not.toContain(".wayback.gonzo.phil.bingo");
+
+    const fetchMock = vi.fn(
+      async () => new Response(null, { status: 308, headers: { location: "https://gonzo.phil.bingo/login" } }),
+    );
+    const redirect = await route(
+      req(on("2026-12-06t1200"), "/", { headers: asPage }),
+      makeDeps({ registry, fetch: fetchMock as unknown as typeof fetch }),
+    );
+    expect(redirect.kind === "response" && redirect.response.headers.get("location")).toBe(
+      `https://${on("2026-12-06t1200")}/login`,
+    );
+  });
+
+  it("lets the UI's own hosts through", async () => {
+    const getRegistry = vi.fn(async () => registry);
+    expect(await route(req(SHARED), makeDeps({ getRegistry }))).toEqual({ kind: "pass" });
+    // The common case reads nothing at all.
+    expect(getRegistry).not.toHaveBeenCalled();
+    // This shared domain is named `wayback.<something>`, which must not make
+    // its other hosts look like addresses under a project's own domain.
+    expect(await route(req(`www.${SHARED}`), makeDeps({ registry }))).toEqual({ kind: "pass" });
+  });
+
+  it("does not route the shared form until a shared domain is set up", async () => {
+    const deps = makeDeps({ registry: { version: 1, projects: [{ ...project, slug: "gonzo" }] } });
+    const result = await route(req(on("latest"), "/app.js", { headers: asScript }), deps);
+    expect(result.kind).toBe("response");
+    expect(deps.fetch).not.toHaveBeenCalled();
+  });
+});
+
 describe("route: toolbar endpoints", () => {
   it("serves the toolbar script from the dated host", async () => {
     const result = await route(req(at("latest"), "/_wayback/toolbar.js"), makeDeps());

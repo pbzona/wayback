@@ -4,9 +4,10 @@ import { route } from "@/lib/router";
 import { getLedger, getRegistry } from "@/lib/store";
 
 /**
- * Runs on every request. Requests for a Wayback hostname
- * (`<when>.wayback.<project domain>`) are sent to the deployment that was live
- * then. Everything else falls through to the Wayback UI.
+ * Runs on every request. Requests for a dated hostname
+ * (`<when>--<project>.<shared domain>`, or `<when>.wayback.<project domain>`)
+ * are sent to the deployment that was live then. Everything else falls through
+ * to the Wayback UI.
  *
  * There is no `matcher` on purpose: on a Wayback hostname every path, including
  * `/_next/static`, belongs to the tracked site and has to be routed.

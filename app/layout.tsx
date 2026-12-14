@@ -32,7 +32,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             </Link>
             <span className="text-label-13-mono text-gray-900">
               <When />
-              {".wayback.<your domain>"}
+              {"--<project>.<domain>"}
             </span>
           </div>
         </header>

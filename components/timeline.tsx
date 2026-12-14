@@ -30,7 +30,8 @@ import { labelForMoment } from "@/lib/when";
 type Props = {
   intervals: TimelineInterval[];
   /** Everything after the "when" label, `wayback.gonzo.phil.bingo`. */
-  suffix: string;
+  /** Everything after the "when" label of an address: `--gonzo.wayback.example`. */
+  tail: string;
   /** The server's clock when the page was rendered. The right edge of the timeline. */
   now: number;
 };
@@ -127,7 +128,7 @@ function statusLine(it: TimelineInterval, now: number): string {
  * any instant, click or drag to pin a moment, then open it. The date input,
  * path and address below stay in step with the pin.
  */
-export function Timeline({ intervals, suffix, now }: Props) {
+export function Timeline({ intervals, tail, now }: Props) {
   const ranges = useMemo(() => availableRanges(intervals, now), [intervals, now]);
   const [rangeId, setRangeId] = useState<RangeId>(ranges.includes("30d") ? "30d" : "all");
   const [pinned, setPinned] = useState<number | null>(null);
@@ -148,8 +149,7 @@ export function Timeline({ intervals, suffix, now }: Props) {
   const activeInterval = activeIndex >= 0 ? intervals[activeIndex] : null;
 
   const cleanPath = path.startsWith("/") ? path : `/${path}`;
-  const address =
-    pinned === null ? null : `https://${labelForMoment(pinned)}.${suffix}${cleanPath}`;
+  const address = pinned === null ? null : `https://${labelForMoment(pinned)}${tail}${cleanPath}`;
 
   /** Pins a moment, widening the range if it falls outside the current window. */
   function pin(t: number) {
@@ -514,7 +514,7 @@ export function Timeline({ intervals, suffix, now }: Props) {
         {QUICK.map((q) => (
           <a
             key={q.when}
-            href={`https://${q.when}.${suffix}${cleanPath}`}
+            href={`https://${q.when}${tail}${cleanPath}`}
             target="_blank"
             rel="noopener"
             className="text-label-14 rounded-md border border-gray-300 px-2.5 py-1.5 text-gray-1000 no-underline transition-colors hover:bg-gray-100"
