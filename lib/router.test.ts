@@ -61,8 +61,13 @@ function req(host: string, path = "/", init: { method?: string; headers?: Record
 
 const at = (label: string) => `${label}.wayback.gonzo.phil.bingo`;
 
-// The fixed addresses of A and C: the moment each went live.
+/** What a browser sends for a static sub-resource and a page load. */
+const asScript = { "sec-fetch-dest": "script" };
+const asPage = { "sec-fetch-dest": "document", accept: "text/html" };
+
+// The fixed addresses of A, B and C: the moment each went live.
 const A_HOST = at("2026-12-05t1200");
+const B_HOST = at("2026-12-06t1200");
 const C_HOST = at("2026-12-07t1200");
 
 describe("route: which requests it handles", () => {
@@ -199,7 +204,7 @@ describe("route: documents", () => {
       async () => new Response(null, { status: 302, headers: { location: "https://accounts.example.com/sso" } }),
     );
     const result = await route(
-      req(at("latest"), "/", { headers: documentHeaders }),
+      req(C_HOST, "/", { headers: documentHeaders }),
       makeDeps({ fetch: fetchMock as unknown as typeof fetch }),
     );
     expect(result.kind === "response" && result.response.headers.get("location")).toBe(
@@ -212,7 +217,7 @@ describe("route: documents", () => {
       async () => new Response('{"ok":true}', { headers: { "content-type": "application/json" } }),
     );
     const result = await route(
-      req(at("latest"), "/data.json", { headers: documentHeaders }),
+      req(C_HOST, "/data.json", { headers: documentHeaders }),
       makeDeps({ fetch: fetchMock as unknown as typeof fetch }),
     );
     expect(result.kind === "response" && (await result.response.text())).toBe('{"ok":true}');
@@ -240,7 +245,7 @@ describe("route: documents", () => {
         }),
     );
     const result = await route(
-      req(at("latest"), "/", { headers: documentHeaders }),
+      req(C_HOST, "/", { headers: documentHeaders }),
       makeDeps({ fetch: fetchMock as unknown as typeof fetch }),
     );
     if (result.kind !== "response") throw new Error("expected response");
@@ -284,6 +289,76 @@ describe("route: tombstones and missing history", () => {
   it("returns 404 when the ledger is empty", async () => {
     const result = await route(req(at("latest")), makeDeps({ ledger: emptyLedger("prj_1") }));
     expect(result.kind === "response" && result.response.status).toBe(404);
+  });
+});
+
+describe("route: relative labels", () => {
+  it("moves a page load on a relative label to the fixed address of what it resolved to", async () => {
+    for (const [label, host] of [
+      ["latest", C_HOST],
+      ["60h-ago", A_HOST],
+      ["36h-ago", B_HOST],
+      // Today is not over yet, so today's date is relative too.
+      ["2026-12-08", C_HOST],
+    ]) {
+      const deps = makeDeps();
+      const result = await route(req(at(label), "/pricing?x=1", { headers: asPage }), deps);
+      if (result.kind !== "response") throw new Error(`${label}: expected response`);
+      expect(result.response.status, label).toBe(302);
+      expect(result.response.headers.get("location"), label).toBe(`https://${host}/pricing?x=1`);
+      expect(result.response.headers.get("cache-control"), label).toContain("no-store");
+      // The old deployment is not contacted until the address is fixed.
+      expect(deps.fetch).not.toHaveBeenCalled();
+    }
+  });
+
+  it("serves the page in place once the address is fixed", async () => {
+    const fetchMock = vi.fn(async () => new Response("<body></body>", { headers: { "content-type": "text/html" } }));
+    for (const host of [C_HOST, at("2026-12-07"), at("dpl-ccccccccc"), at("sha-cccccccc")]) {
+      const result = await route(
+        req(host, "/", { headers: asPage }),
+        makeDeps({ fetch: fetchMock as unknown as typeof fetch }),
+      );
+      expect(result.kind === "response" && result.response.status, host).toBe(200);
+    }
+  });
+
+  it("gives a page and its later requests the same deployment even after production changes", async () => {
+    // The page loads on `latest` while C is live and is moved to C's address.
+    const first = await route(req(at("latest"), "/", { headers: asPage }), makeDeps());
+    if (first.kind !== "response") throw new Error("expected response");
+    const fixed = new URL(first.response.headers.get("location")!).host;
+
+    // Then D is promoted. A chunk the page asks for a minute later must still come from C.
+    const D = dep("D", NOW + 30_000);
+    const later = mergeSnapshot(fullLedger, { deployments: [A, B, C, D], complete: true, now: NOW + 30_000 });
+    const deps = makeDeps({ ledger: later, now: () => NOW + 60_000 });
+    const chunk = await route(req(fixed, "/chunk.js", { headers: asScript }), deps);
+    expect(chunk.kind === "rewrite" && chunk.url).toBe(`https://${C.url}/chunk.js`);
+    // On the relative label itself, the same request would now reach D.
+    const drifted = await route(req(at("latest"), "/chunk.js", { headers: asScript }), deps);
+    expect(drifted.kind === "rewrite" && drifted.url).toBe(`https://${D.url}/chunk.js`);
+  });
+
+  it("still answers scripts and API clients on a relative label without redirecting", async () => {
+    const result = await route(req(at("latest"), "/app.js", { headers: asScript }), makeDeps());
+    expect(result.kind === "rewrite" && result.url).toBe(`https://${C.url}/app.js`);
+  });
+
+  it("does not redirect to the address it is already on", async () => {
+    // C went live this very second, so its fixed address is still in the future
+    // and counts as relative. Redirecting to it would loop.
+    const justNow = mergeSnapshot(emptyLedger("prj_1"), {
+      deployments: [A, dep("C", NOW + 400)],
+      complete: true,
+      now: NOW + 500,
+    });
+    const fetchMock = vi.fn(async () => new Response("<body></body>", { headers: { "content-type": "text/html" } }));
+    const result = await route(
+      req(at("2026-12-08t120001"), "/", { headers: asPage }),
+      makeDeps({ ledger: justNow, now: () => NOW + 500, fetch: fetchMock as unknown as typeof fetch }),
+    );
+    expect(result.kind === "response" && result.response.status).toBe(200);
   });
 });
 

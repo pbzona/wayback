@@ -12,10 +12,15 @@
  *
  * DNS labels are case-insensitive and limited to letters, digits and hyphens,
  * which is why times use `t1432` and not `T14:32`.
+ *
+ * Some labels are relative: `7d-ago`, `latest`, and any date or time that has
+ * not passed yet. What they mean changes as time passes, so they are entry
+ * points only. The router redirects a page load on one to a fixed address.
  */
 
 export type When =
-  | { kind: "at"; t: number }
+  /** `relative` is set when `t` was worked out from the current time. */
+  | { kind: "at"; t: number; relative?: true }
   | { kind: "dpl"; key: string }
   | { kind: "sha"; prefix: string }
   | { kind: "latest" };
@@ -39,7 +44,7 @@ export function parseWhen(rawLabel: string, now: number): When | null {
   if (sha) return { kind: "sha", prefix: sha[1] };
 
   const rel = /^(\d{1,5})([mhdw])-ago$/.exec(label);
-  if (rel) return { kind: "at", t: now - Number(rel[1]) * UNIT_MS[rel[2]] };
+  if (rel) return { kind: "at", t: now - Number(rel[1]) * UNIT_MS[rel[2]], relative: true };
 
   const abs = /^(\d{4})-(\d{2})-(\d{2})(?:t(\d{2})(\d{2})(?:(\d{2})(\d{3})?)?)?z?$/.exec(label);
   if (abs) {
@@ -59,7 +64,8 @@ export function parseWhen(rawLabel: string, now: number): When | null {
     const check = new Date(t);
     if (check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return null;
     // A date-only label means "the end of that day", but never later than now.
-    return { kind: "at", t: Math.min(t, now) };
+    // A moment that has not happened yet means "now", which is relative.
+    return t > now ? { kind: "at", t: now, relative: true } : { kind: "at", t };
   }
 
   return null;
@@ -82,6 +88,11 @@ export function labelForInstant(t: number): string {
 export function labelForMoment(t: number): string {
   const full = labelForInstant(t);
   return full.endsWith("00") && new Date(t).getUTCSeconds() === 0 ? full.slice(0, -2) : full;
+}
+
+/** True if the label's meaning depends on when it is read. */
+export function isRelative(when: When): boolean {
+  return when.kind === "latest" || (when.kind === "at" && when.relative === true);
 }
 
 /**

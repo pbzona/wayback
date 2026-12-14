@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { labelForInstant, labelForInterval, labelForMoment, parseWhen, splitWaybackHost } from "./when";
+import { isRelative, labelForInstant, labelForInterval, labelForMoment, parseWhen, splitWaybackHost } from "./when";
 
 const NOW = Date.UTC(2026, 11, 8, 12, 0, 0);
 
@@ -34,15 +34,18 @@ describe("parseWhen", () => {
     expect(parseWhen("2026-12-01t14320512", NOW)).toBeNull();
   });
 
-  it("never resolves a bare date to later than now", () => {
-    expect(parseWhen("2026-12-08", NOW)).toEqual({ kind: "at", t: NOW });
+  it("never resolves a date or time to later than now, and marks it relative", () => {
+    // Today is not over, so today's date means "now" and will mean something else later.
+    expect(parseWhen("2026-12-08", NOW)).toEqual({ kind: "at", t: NOW, relative: true });
+    expect(parseWhen("2026-12-08t1800", NOW)).toEqual({ kind: "at", t: NOW, relative: true });
+    expect(parseWhen("2027-01-01", NOW)).toEqual({ kind: "at", t: NOW, relative: true });
   });
 
   it("parses relative labels", () => {
-    expect(parseWhen("7d-ago", NOW)).toEqual({ kind: "at", t: NOW - 7 * 86_400_000 });
-    expect(parseWhen("90m-ago", NOW)).toEqual({ kind: "at", t: NOW - 90 * 60_000 });
-    expect(parseWhen("2w-ago", NOW)).toEqual({ kind: "at", t: NOW - 14 * 86_400_000 });
-    expect(parseWhen("3h-ago", NOW)).toEqual({ kind: "at", t: NOW - 3 * 3_600_000 });
+    expect(parseWhen("7d-ago", NOW)).toEqual({ kind: "at", t: NOW - 7 * 86_400_000, relative: true });
+    expect(parseWhen("90m-ago", NOW)).toEqual({ kind: "at", t: NOW - 90 * 60_000, relative: true });
+    expect(parseWhen("2w-ago", NOW)).toEqual({ kind: "at", t: NOW - 14 * 86_400_000, relative: true });
+    expect(parseWhen("3h-ago", NOW)).toEqual({ kind: "at", t: NOW - 3 * 3_600_000, relative: true });
   });
 
   it("parses deployment, commit and latest labels", () => {
@@ -83,6 +86,15 @@ describe("labelForMoment", () => {
     for (const t of [Date.UTC(2026, 11, 1, 14, 32, 0), Date.UTC(2026, 11, 1, 14, 32, 5)]) {
       expect(parseWhen(labelForMoment(t), NOW)).toEqual({ kind: "at", t });
     }
+  });
+});
+
+describe("isRelative", () => {
+  it("is true only for labels whose meaning depends on when they are read", () => {
+    const relative = ["latest", "now", "7d-ago", "5m-ago", "2026-12-08", "2026-12-08t1800"];
+    const fixed = ["2026-12-01", "2026-12-01t1432", "2026-12-08t1159", "dpl-kyppdhqrj", "sha-ad108fe"];
+    for (const label of relative) expect(isRelative(parseWhen(label, NOW)!), label).toBe(true);
+    for (const label of fixed) expect(isRelative(parseWhen(label, NOW)!), label).toBe(false);
   });
 });
 

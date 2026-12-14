@@ -10,7 +10,7 @@ import { intervals, resolve, type Interval, type Ledger } from "./ledger";
 import { formatUtc, noticeResponse, type NoticeFact, type NoticeLink } from "./notice";
 import type { Registry, TrackedProject } from "./store";
 import { CONTEXT_PATH, TOOLBAR_PATH, TOOLBAR_SCRIPT, TOOLBAR_TAG, type ToolbarContext } from "./toolbar";
-import { labelForInterval, parseWhen, splitWaybackHost, type When } from "./when";
+import { isRelative, labelForInterval, parseWhen, splitWaybackHost, type When } from "./when";
 
 export type RouteDeps = {
   getRegistry: () => Promise<Registry>;
@@ -309,6 +309,36 @@ export async function route(req: RouteRequest, deps: RouteDeps): Promise<RouteRe
     };
   }
 
+  // Full-page navigations are fetched here, so the toolbar can be added and
+  // redirects kept inside the time machine. Everything else is a plain rewrite.
+  const destination = req.headers.get("sec-fetch-dest");
+  const accept = req.headers.get("accept") ?? "";
+  const isDocument =
+    req.method === "GET" && (destination === "document" || (destination === null && accept.includes("text/html")));
+
+  // `7d-ago`, `latest` and today's date mean something different on every
+  // request. A page left open, or one that loads a chunk a minute later, would
+  // mix two deployments. So a page load on a relative label moves to the fixed
+  // address of the stretch it resolved to, and everything the page then loads
+  // is on that address.
+  if (isDocument && isRelative(when) && resolution.from !== undefined) {
+    const label = labelForInterval(resolution.from, resolution.to ?? null);
+    if (label !== split.label) {
+      return {
+        kind: "response",
+        response: new Response(null, {
+          status: 302,
+          headers: {
+            location: `https://${label}.${project.suffix}${url.pathname}${url.search}`,
+            "cache-control": "private, no-store",
+            "x-wayback-deployment": dep.id,
+            "x-robots-tag": "noindex, nofollow",
+          },
+        }),
+      };
+    }
+  }
+
   const target = `https://${dep.url}${url.pathname}${url.search}`;
 
   const allowCredentials = project.allowWrites === true;
@@ -324,13 +354,6 @@ export async function route(req: RouteRequest, deps: RouteDeps): Promise<RouteRe
   if (resolution.from !== undefined) {
     responseHeaders["x-wayback-live-from"] = labelForInterval(resolution.from, resolution.to ?? null);
   }
-
-  // Full-page navigations are fetched here, so the toolbar can be added and
-  // redirects kept inside the time machine. Everything else is a plain rewrite.
-  const isDocument =
-    req.method === "GET" &&
-    (req.headers.get("sec-fetch-dest") === "document" ||
-      (!req.headers.has("sec-fetch-dest") && (req.headers.get("accept") ?? "").includes("text/html")));
 
   if (!isDocument) {
     return { kind: "rewrite", url: target, requestHeaders: upstreamHeaders, responseHeaders };
