@@ -1,4 +1,4 @@
-import { canManage, toPublicProject } from "@/lib/admin";
+import { canManage, fromOtherOrigin, otherOriginResponse, toPublicProject } from "@/lib/admin";
 import { intervals } from "@/lib/ledger";
 import { offboardProject } from "@/lib/onboard";
 import { findProject, getLedger, getRegistry } from "@/lib/store";
@@ -28,7 +28,8 @@ export async function GET(_request: Request, ctx: Ctx) {
 }
 
 /** Refreshes the ledger from the Vercel API. */
-export async function POST(_request: Request, ctx: Ctx) {
+export async function POST(request: Request, ctx: Ctx) {
+  if (fromOtherOrigin(request)) return otherOriginResponse();
   if (!canManage()) return Response.json({ error: "Changes are disabled, or WAYBACK_VERCEL_TOKEN is not set." }, { status: 403 });
   const { name } = await ctx.params;
   const registry = await getRegistry({ fresh: true });
@@ -38,7 +39,8 @@ export async function POST(_request: Request, ctx: Ctx) {
 }
 
 /** Stops tracking the project and undoes what onboarding created. */
-export async function DELETE(_request: Request, ctx: Ctx) {
+export async function DELETE(request: Request, ctx: Ctx) {
+  if (fromOtherOrigin(request)) return otherOriginResponse();
   if (!canManage()) return Response.json({ error: "Changes are disabled, or WAYBACK_VERCEL_TOKEN is not set." }, { status: 403 });
   const { name } = await ctx.params;
   try {

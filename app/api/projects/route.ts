@@ -1,5 +1,5 @@
 import { connection } from "next/server";
-import { canManage, toPublicProject } from "@/lib/admin";
+import { canManage, fromOtherOrigin, otherOriginResponse, toPublicProject } from "@/lib/admin";
 import { onboardProject } from "@/lib/onboard";
 import { getRegistry } from "@/lib/store";
 
@@ -18,6 +18,7 @@ export async function GET() {
 
 /** Adds a project: `{ "project": "<name or id>" }`. Safe to call again. */
 export async function POST(request: Request) {
+  if (fromOtherOrigin(request)) return otherOriginResponse();
   if (!canManage()) return Response.json({ error: "Changes are disabled, or WAYBACK_VERCEL_TOKEN is not set." }, { status: 403 });
   const body = (await request.json().catch(() => null)) as { project?: string } | null;
   if (!body?.project) return Response.json({ error: "Missing `project`." }, { status: 400 });

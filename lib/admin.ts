@@ -29,6 +29,36 @@ export function assertAdmin(): void {
   }
 }
 
+/**
+ * True if a browser sent this request from a page on another origin.
+ *
+ * Dated hostnames on the shared domain are subdomains of the UI's domain, so
+ * an old page there is on the same site as the UI. A browser attaches cookies
+ * to requests between hosts on one site, including the cookie that says the
+ * visitor is signed in, so being signed in does not show that the UI itself
+ * made the request. Every route that changes something checks this first.
+ *
+ * A request with neither header did not come from a page (the CLI, curl), and
+ * is left to the other checks.
+ */
+export function fromOtherOrigin(request: Request): boolean {
+  const site = request.headers.get("sec-fetch-site");
+  if (site && site !== "same-origin" && site !== "none") return true;
+  const origin = request.headers.get("origin");
+  if (!origin) return false;
+  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+  try {
+    return new URL(origin).host !== host;
+  } catch {
+    return true;
+  }
+}
+
+/** The response for a request that `fromOtherOrigin` rejects. */
+export function otherOriginResponse(): Response {
+  return Response.json({ error: "Changes must come from the Wayback UI itself." }, { status: 403 });
+}
+
 /** A tracked project without its bypass secret, safe to send to a browser. */
 export type PublicProject = Omit<TrackedProject, "bypassSecret" | "dnsRecordId">;
 
