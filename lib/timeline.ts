@@ -16,6 +16,12 @@ export type TimelineInterval = {
   /** null while it is still live. */
   to: number | null;
   status: IntervalStatus;
+  /**
+   * How the start is known. webhook: Wayback was told as it happened. alias:
+   * read from the deployment's own record. observed: noticed afterwards, so the
+   * real start is at or before `from`.
+   */
+  source: "alias" | "webhook" | "observed";
   sha?: string;
   message?: string;
   author?: string;

@@ -17,7 +17,7 @@ const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 11, 8, 12, 0, 0);
 
 function interval(from: number, to: number | null, key: string): TimelineInterval {
-  return { key, from, to, status: to === null ? "live" : "retained" };
+  return { key, from, to, status: to === null ? "live" : "retained", source: "alias" };
 }
 
 // A: 40 days ago to 10 days ago. B: until 2 hours ago. C: live.

@@ -26,6 +26,8 @@ export type ToolbarContext = {
     commitUrl?: string;
     from?: number;
     to?: number | null;
+    /** How the start time is known: recorded by a webhook, read from the deployment, or noticed late. */
+    source?: "alias" | "webhook" | "observed";
   };
   /** `label` is the fixed address of that stretch of history. */
   prev: { label: string; key: string; from: number } | null;
@@ -94,13 +96,17 @@ export const TOOLBAR_SCRIPT = `(() => {
       const range =
         c.from === undefined
           ? "never served production"
-          : fmt(c.from) + " \\u2192 " + (c.to ? fmt(c.to) : "now");
+          : (c.source === "observed" ? "by " : "") + fmt(c.from) + " \\u2192 " + (c.to ? fmt(c.to) : "now");
       const commit = [c.sha ? c.sha.slice(0, 7) : c.key, c.message, c.author ? "by " + c.author : ""]
         .filter(Boolean)
         .join(" \\u00b7 ");
 
       const info = el("div", "info");
-      info.appendChild(el("span", "when", range));
+      const when = el("span", "when", range);
+      if (c.source === "observed") {
+        when.title = "Wayback noticed this change after it happened, so it began at or before this time.";
+      }
+      info.appendChild(when);
       const commitLine = el(c.commitUrl ? "a" : "span", c.commitUrl ? "commit plain" : "commit", commit);
       if (c.commitUrl) {
         commitLine.href = c.commitUrl;

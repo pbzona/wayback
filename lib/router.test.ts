@@ -385,7 +385,7 @@ describe("route: a deployment that was rolled back to", () => {
     const result = await route(req(host, "/_wayback/context"), makeDeps({ ledger: rolledBack }));
     if (result.kind !== "response") throw new Error("expected response");
     return (await result.response.json()) as {
-      current: { key: string; from: number };
+      current: { key: string; from: number; source: string };
       prev: { label: string } | null;
       next: { label: string } | null;
     };
@@ -418,6 +418,11 @@ describe("route: a deployment that was rolled back to", () => {
     }
     expect(seen.map(([key]) => key)).toEqual(["aaaaaaaaa", "bbbbbbbbb", "aaaaaaaaa"]);
     expect(seen[2][1]).toBe(NOW - 6 * HOUR + 250);
+  });
+
+  it("says how each start time is known", async () => {
+    expect((await context(at("latest"))).current.source).toBe("webhook");
+    expect((await context(B_HOST)).current.source).toBe("alias");
   });
 });
 

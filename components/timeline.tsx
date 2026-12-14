@@ -95,6 +95,23 @@ function blockStyle(status: IntervalStatus, odd: boolean, active: boolean): CSSP
   };
 }
 
+/** How each kind of start time is known, in a word, with the detail on hover. */
+const PROVENANCE: Record<TimelineInterval["source"], { label: string; detail: string }> = {
+  webhook: {
+    label: "recorded live",
+    detail: "Vercel told Wayback about this change as it happened.",
+  },
+  alias: {
+    label: "backfilled",
+    detail:
+      "Read from the deployment's own record of when it went live. A rollback from before Wayback was tracking this project would not show.",
+  },
+  observed: {
+    label: "start approximate",
+    detail: "Wayback noticed this change after it happened, so it began at or before this time.",
+  },
+};
+
 function statusLine(it: TimelineInterval, now: number): string {
   const length = duration((it.to ?? now) - it.from);
   if (it.status === "live") return `Live now · since ${utcShort(it.from)} UTC (${length})`;
@@ -272,6 +289,8 @@ export function Timeline({ intervals, suffix, now }: Props) {
                     left: `${left}%`,
                     width: `${width}%`,
                     minWidth: width > 0 ? 2 : 0,
+                    // A dashed edge marks a start time that is only an upper bound.
+                    borderLeftStyle: it.source === "observed" ? "dashed" : "solid",
                     ...blockStyle(it.status, i % 2 === 1, isActive),
                   }}
                 >
@@ -417,8 +436,14 @@ export function Timeline({ intervals, suffix, now }: Props) {
                   </span>
                 )}
               </p>
-              <p className="text-copy-14 text-gray-900 sm:truncate">
-                {statusLine(activeInterval, now)}
+              <p className="text-copy-14 flex flex-wrap items-baseline justify-between gap-x-4 text-gray-900 sm:flex-nowrap">
+                <span className="min-w-0 sm:truncate">{statusLine(activeInterval, now)}</span>
+                <span
+                  className="text-label-13 shrink-0 cursor-help text-gray-900"
+                  title={PROVENANCE[activeInterval.source].detail}
+                >
+                  {PROVENANCE[activeInterval.source].label}
+                </span>
               </p>
             </>
           ) : (

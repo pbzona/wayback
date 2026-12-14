@@ -43,6 +43,7 @@ async function loadProject(name: string) {
     from: it.from,
     to: it.to,
     status: statusOf(it, now),
+    source: it.source,
     sha: it.dep.sha,
     message: it.dep.message,
     author: it.dep.author,

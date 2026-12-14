@@ -64,6 +64,8 @@ export type Interval = {
   from: number;
   /** null while it is still the live production deployment. */
   to: number | null;
+  /** How `from` is known. See `LedgerEvent.source`. */
+  source: LedgerEvent["source"];
 };
 
 export type Resolution =
@@ -73,6 +75,7 @@ export type Resolution =
       /** Absent for a deployment that never served production. */
       from?: number;
       to?: number | null;
+      source?: LedgerEvent["source"];
       prev?: Interval;
       next?: Interval;
     }
@@ -176,6 +179,7 @@ export function intervals(ledger: Ledger): Interval[] {
     dep: ledger.deployments[ev.id],
     from: ev.at,
     to: i + 1 < merged.length ? merged[i + 1].at : null,
+    source: ev.source,
   }));
 }
 
@@ -186,6 +190,7 @@ function resolved(list: Interval[], index: number): Resolution {
     dep: it.dep,
     from: it.from,
     to: it.to,
+    source: it.source,
     prev: index > 0 ? list[index - 1] : undefined,
     next: index + 1 < list.length ? list[index + 1] : undefined,
   };

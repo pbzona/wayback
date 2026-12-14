@@ -240,6 +240,7 @@ export async function route(req: RouteRequest, deps: RouteDeps): Promise<RouteRe
         commitUrl: commitUrl(dep),
         from: resolution.from,
         to: resolution.to,
+        source: resolution.source,
       },
       prev: older ? { label: labelForInterval(older.from, older.to), key: older.dep.key, from: older.from } : null,
       next: newer ? { label: labelForInterval(newer.from, newer.to), key: newer.dep.key, from: newer.from } : null,
