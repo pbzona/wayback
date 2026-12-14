@@ -1,6 +1,6 @@
 # Wayback design
 
-Date: 2026-12-08
+Date: 2026-12-08. Updated 2026-12-14 with decisions 9 to 12 and the revised decision 4.
 
 ## Goal
 
@@ -11,7 +11,7 @@ Give every past production deployment of a Vercel project a permanent, date-addr
 1. **A router, not an archive.** Wayback stores which deployment was live when, and no page content. A deleted deployment gets a tombstone. This lets the retention policy do its job.
 2. **A separate project that rewrites**, in the manner of `vercel-labs/isr-platform-shield`. The lookup is dynamic, so it lives in Routing Middleware and not in static config.
 3. **Rewrites, not aliases.** Aliasing an old deployment can exempt it from retention.
-4. **Hostnames under each project's own domain**: `<when>.wayback.<production host>`. One wildcard domain per tracked project is attached to the Wayback project. This was chosen as more intuitive than a dedicated domain. The cost is that old pages are same-site with production.
+4. **Hostnames on one shared domain**: `<when>--<project>.<Wayback domain>`, with hostnames under a project's own domain (`<when>.wayback.<production host>`) as a per-project option. The first version had only the own-domain form, chosen as more intuitive. It was changed for operational reasons, not security ones: a wildcard certificate covers one level, so the own-domain form needs a wildcard, a certificate and a DNS record per project, and a custom production domain. One level with a `--` separator lets a single wildcard serve every project, so adding a project touches no domain or DNS. A "when" label never contains `--`, so the first one splits the hostname. The shared domain is stored in the registry, not in an environment variable, so the router, the UI and the CLI cannot disagree about it and setting it needs no redeploy. Cookie isolation from production is a side benefit; for small personal sites the same-site exposure was judged low on its own.
 5. **The bypass header is set explicitly on every upstream request.** Each tracked project gets its own Protection Bypass for Automation secret.
 6. **No writes or credentials forwarded, and team-only, by default.** Only `GET`, `HEAD` and `OPTIONS` are forwarded; cookies and `Authorization` are removed from requests, and `Set-Cookie` from responses the router fetches. This is risk reduction, not a sandbox: a `GET` handler can still change data, and page scripts can call production directly.
 7. **Do not rebuild what Vercel already has.** Wayback adds date-addressed routing and nothing else. Where the Vercel dashboard already shows something, such as the list of deployments with their commits and authors, Wayback leaves it out, even if that makes it feel less complete.
@@ -19,6 +19,7 @@ Give every past production deployment of a Vercel project a permanent, date-addr
 9. **Every write is conditional.** The ledger and registry are read, changed and written with Blob's `ifMatch` on the ETag that was read; a refused write re-applies the change to the newer version. A file of about 1 KB or more is read back with a weak ETag (`W/"..."`), which `ifMatch` never accepts, so the marker is removed first. This was found by racing writers against the real store; small test files do not show it.
 10. **Links between deployments go by time, not by deployment.** The toolbar and tombstones link to the first whole second of a stretch of history (`labelForInterval`). A `dpl-<key>` link cannot tell apart the two stretches of a deployment that was rolled back to, and stepping "older" across a rollback would loop.
 11. **Relative labels are entry points.** `7d-ago`, `latest` and a date that is not over resolve differently on every request, so a page load on one is redirected to the fixed address of the stretch it resolved to. Other requests on a relative label are still answered in place, for scripts.
+12. **Routes that change things refuse other origins.** On the shared domain, old pages are subdomains of the UI's domain and so same-site with it. A browser attaches the visitor's sign-in cookie to same-site requests, so being signed in does not show that the UI made the request. Every mutating API route checks `Sec-Fetch-Site` and `Origin` first. Server actions already compare `Origin` with the host.
 
 ## The ledger
 
@@ -42,5 +43,6 @@ Static sub-resources (by `Sec-Fetch-Dest`: script, style, image, font, audio, vi
 
 - Rolling releases, where two deployments serve at once.
 - A forwarded-host convention for multi-tenant apps.
-- A dedicated-domain mode, which would remove the same-site exposure.
+- Moving the shared domain once it is set. Every address in use would break, so the command refuses.
+- The own-domain option in the web UI's form. It is in the CLI and the API.
 - Page capture of any kind, by decision 1.
