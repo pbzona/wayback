@@ -9,7 +9,7 @@
 import { intervals, resolve, type Interval, type Ledger } from "./ledger";
 import { formatUtc, noticeResponse, type NoticeFact, type NoticeLink } from "./notice";
 import type { Registry, TrackedProject } from "./store";
-import { CONTEXT_PATH, TOOLBAR_PATH, TOOLBAR_SCRIPT, TOOLBAR_TAG, type ToolbarContext } from "./toolbar";
+import { CONTEXT_PATH, TOOLBAR_PATH, TOOLBAR_SCRIPT, toolbarTag, type ToolbarContext } from "./toolbar";
 import {
   isRelative,
   labelForInterval,
@@ -489,7 +489,7 @@ export async function route(req: RouteRequest, deps: RouteDeps): Promise<RouteRe
 
   const body =
     isDocument && upstream.body && upstream.status === 200 && isUtf8Html
-      ? upstream.body.pipeThrough(injectBeforeBodyEnd(TOOLBAR_TAG))
+      ? upstream.body.pipeThrough(injectBeforeBodyEnd(toolbarTag(headers, `https://${split.label}${split.tail}`)))
       : upstream.body;
 
   return { kind: "response", response: new Response(body, { status: upstream.status, headers }) };

@@ -192,6 +192,32 @@ describe("route: documents", () => {
     expect(result.response.headers.get("x-robots-tag")).toContain("noindex");
   });
 
+  it("authorizes only the toolbar elements under each CSP without replacing upstream restrictions", async () => {
+    const load = async () => {
+      const result = await route(req(A_HOST, "/", { headers: documentHeaders }), makeDeps({
+        fetch: async () => new Response("<body></body>", { headers: {
+          "content-type": "text/html",
+          "content-security-policy": "default-src 'none'; script-src 'nonce-upstream' 'strict-dynamic'; frame-ancestors 'none', script-src-elem 'sha256-YWJj'",
+          "content-security-policy-report-only": "script-src 'unsafe-inline'; style-src 'unsafe-inline'",
+        } }),
+      }));
+      if (result.kind !== "response") throw new Error("expected response");
+      const html = await result.response.text();
+      const nonce = html.match(/nonce="([^"]+)"/)?.[1];
+      expect(nonce).toHaveLength(24);
+      expect(html).toContain(`src="https://${A_HOST}/_wayback/toolbar.js"`);
+      const policy = result.response.headers.get("content-security-policy");
+      expect(policy).toContain("frame-ancestors 'none'");
+      expect(policy).toContain(`script-src-elem 'nonce-upstream' 'strict-dynamic' 'nonce-${nonce}'`);
+      expect(policy).toContain(`script-src-elem 'sha256-YWJj' 'nonce-${nonce}'`);
+      expect(policy).toContain(`style-src-elem 'nonce-${nonce}'`);
+      expect(policy).toContain(`connect-src https://${A_HOST}/_wayback/context`);
+      expect(result.response.headers.get("content-security-policy-report-only")).not.toContain("nonce-");
+      return nonce;
+    };
+    expect(await load()).not.toBe(await load());
+  });
+
   it("keeps redirects to the project's own host inside the same point in time", async () => {
     const fetchMock = vi.fn(
       async () => new Response(null, { status: 308, headers: { location: "https://gonzo.phil.bingo/login?next=%2F" } }),

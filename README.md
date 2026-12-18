@@ -31,6 +31,8 @@ A date or time in the past is permanent, so it can be pasted into a ticket.
 
 On an HTML page, Wayback adds a small bar that shows the deployment's commit and how long it was live, with links to the previous and next production change on the same path. The `[` and `]` keys do the same. These links go by time, not by deployment, so a deployment that was rolled back to appears once for each stretch it was live.
 
+For pages with a Content Security Policy header, Wayback authorizes its toolbar script and styles with a per-response nonce and allows the toolbar’s same-origin context request. A separate policy in a `<meta>` tag or a sandbox can still block the toolbar.
+
 ## How it works
 
 | Piece | Vercel primitive | Role |

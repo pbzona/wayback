@@ -13,6 +13,45 @@ export const CONTEXT_PATH = "/_wayback/context";
 
 export const TOOLBAR_TAG = `<script src="${TOOLBAR_PATH}" defer data-wayback></script>`;
 
+/** Grant only the injected elements and context request access under each policy. */
+export function toolbarTag(headers: Headers, origin: string): string {
+  if (!headers.has("content-security-policy") && !headers.has("content-security-policy-report-only")) {
+    return TOOLBAR_TAG;
+  }
+  const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(18))));
+  const script = origin + TOOLBAR_PATH;
+  function amend(policy: string) {
+    const directives = policy.split(";").map((part) => part.trim()).filter(Boolean);
+    function sources(...names: string[]) {
+      for (const name of names) {
+        const index = directives.findIndex((d) => d.split(/\s+/, 1)[0].toLowerCase() === name);
+        if (index !== -1) return { index, values: directives[index].split(/\s+/).slice(1) };
+      }
+    }
+    for (const name of ["script-src-elem", "style-src-elem", "connect-src"]) {
+      const current = sources(name);
+      const rule = current ?? sources(name.replace("-elem", ""), "default-src");
+      if (!rule) continue;
+      const values = rule.values.filter((v) => v.toLowerCase() !== "'none'");
+      let grant = origin + CONTEXT_PATH;
+      if (name !== "connect-src") {
+        // Introducing the first nonce disables unsafe-inline for the upstream page.
+        const inline = values.includes("'unsafe-inline'") && !values.some((v) => /^'(nonce-|sha(256|384|512)-|strict-dynamic')/i.test(v));
+        if (inline && name === "style-src-elem") continue;
+        grant = inline ? script : `'nonce-${nonce}'`;
+      }
+      directives[current?.index ?? directives.length] = [name, ...values, grant].join(" ");
+    }
+    return directives.join("; ");
+  }
+  for (const header of ["content-security-policy", "content-security-policy-report-only"]) {
+    const value = headers.get(header);
+    if (value) headers.set(header, value.split(",").map(amend).join(", "));
+  }
+  // A page's <base> must never redirect a nonce-bearing script to another origin.
+  return `<script src="${script}" nonce="${nonce}" defer data-wayback></script>`;
+}
+
 export type ToolbarContext = {
   project: string;
   host: string;
@@ -39,13 +78,14 @@ export const TOOLBAR_SCRIPT = `(() => {
   if (window.top !== window.self || document.getElementById("wayback-toolbar")) return;
   if (sessionStorage.getItem("wayback-hidden") === "1") return;
 
+  const nonce = document.currentScript?.nonce;
   const fmt = (t) => new Date(t).toISOString().slice(0, 16).replace("T", " ") + " UTC";
   const here = () => location.pathname + location.search + location.hash;
 
   // Same-origin credentials: when Wayback is team-only, this request needs the
   // visitor's Vercel sign-in cookie for this hostname. It is answered by Wayback
   // itself and never forwarded to the old deployment.
-  fetch("${CONTEXT_PATH}", { credentials: "same-origin" })
+  fetch(location.origin + "${CONTEXT_PATH}", { credentials: "same-origin" })
     .then((r) => (r.ok ? r.json() : null))
     .then((ctx) => {
       if (!ctx) return;
@@ -58,6 +98,7 @@ export const TOOLBAR_SCRIPT = `(() => {
       const root = host.attachShadow({ mode: "open" });
 
       const style = document.createElement("style");
+      if (nonce) style.nonce = nonce;
       style.textContent = [
         ":host{all:initial}",
         ".bar{pointer-events:auto;margin:0 auto 12px;width:max-content;max-width:calc(100vw - 24px);display:flex;align-items:center;gap:10px;",
