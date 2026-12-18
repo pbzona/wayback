@@ -145,13 +145,12 @@ export type ApiDeployment = {
 
 /**
  * Lists every production deployment the API still knows about, newest first.
- * `complete` is false if the page cap was hit, in which case a deployment that
- * is missing from the list cannot be assumed deleted.
+ * Follow every page. Never reconcile deletions against a stalled listing.
  */
-export async function listProductionDeployments(projectId: string, maxPages = 20) {
+export async function listProductionDeployments(projectId: string) {
   const deployments: ApiDeployment[] = [];
   let until: number | undefined;
-  for (let page = 0; page < maxPages; page++) {
+  while (true) {
     const res = await api<{
       deployments: ApiDeployment[];
       pagination?: { next?: number | null };
@@ -159,11 +158,13 @@ export async function listProductionDeployments(projectId: string, maxPages = 20
       query: { projectId, target: "production", limit: 100, until },
     });
     deployments.push(...res.deployments);
-    const next = res.pagination?.next;
-    if (!next || res.deployments.length === 0) return { deployments, complete: true };
+    const next: number | null | undefined = res.pagination?.next;
+    if (next === null || next === 0) return { deployments, complete: true };
+    if (next === undefined || !Number.isSafeInteger(next) || next < 0 || (until !== undefined && next >= until)) {
+      throw new Error(`Missing or non-advancing deployment cursor for ${projectId}.`);
+    }
     until = next;
   }
-  return { deployments, complete: false };
 }
 
 // ------------------------------------------------------- protection bypass
