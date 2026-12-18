@@ -10,7 +10,7 @@ export const maxDuration = 120;
  */
 export async function GET(request: Request) {
   const secret = env.cronSecret();
-  if (secret && request.headers.get("authorization") !== `Bearer ${secret}`) {
+  if (!secret?.trim() || request.headers.get("authorization") !== `Bearer ${secret}`) {
     return Response.json({ error: "Unauthorized." }, { status: 401 });
   }
   if (!hasApiAccess()) {

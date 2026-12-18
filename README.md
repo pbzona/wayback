@@ -123,7 +123,7 @@ Set `WAYBACK_VERCEL_TOKEN` on the project if you also want to add and refresh pr
 | `BLOB_READ_WRITE_TOKEN` | `vercel blob create-store` | The private store holding the registry and ledgers |
 | `WAYBACK_TEAM_ID`, `WAYBACK_PROJECT_ID` | `pnpm wayback init` | The team, and the Wayback project the wildcards attach to |
 | `WAYBACK_UI_ORIGIN` | `pnpm wayback init --domain` | Origin of the UI, for links from tombstones and the bar |
-| `CRON_SECRET` | `pnpm wayback init` | Authenticates the scheduled reconcile |
+| `CRON_SECRET` | `pnpm wayback init` | Required for scheduled reconciliation. Missing or incorrect credentials return 401 |
 | `WAYBACK_VERCEL_TOKEN` | You, optionally | Lets the deployed app call the Vercel API |
 | `WAYBACK_ADMIN` | You, optionally | Set to `off` to disable every change from the web UI and API |
 
