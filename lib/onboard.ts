@@ -311,8 +311,8 @@ export async function onboardProject(idOrName: string, options: OnboardOptions =
 async function upsert(project: TrackedProject): Promise<void> {
   await updateRegistry((registry) => {
     const index = registry.projects.findIndex((p) => p.id === project.id);
-    if (index >= 0) registry.projects[index] = { ...project };
-    else registry.projects.push({ ...project });
+    if (index >= 0) registry.projects[index] = { ...project, allowWrites: registry.projects[index].allowWrites };
+    else registry.projects.push({ ...project, allowWrites: false });
   });
 }
 

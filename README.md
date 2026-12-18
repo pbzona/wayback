@@ -88,6 +88,7 @@ The domain is stored in the registry, not in an environment variable, so setting
 | `pnpm wayback init --domain <ui domain>` | One-time setup: team-only access, environment variables, the UI's domain |
 | `pnpm wayback domain <domain>` | Sets the shared domain and gives every tracked project its address on it |
 | `pnpm wayback add <project> ... [--own-domain]` | Tracks projects, or repairs the setup of ones already tracked |
+| `pnpm wayback writes <project> on\|off` | Enables or disables forwarding writes and credentials for one tracked project |
 | `pnpm wayback refresh [<project> ...]` | Re-reads production history from the Vercel API |
 | `pnpm wayback remove <project>` | Stops tracking a project and undoes what `add` created |
 | `pnpm wayback webhook --origin <ui origin>` | Registers the team webhook for promotions, rollbacks and deletions |
@@ -131,7 +132,7 @@ Set `WAYBACK_VERCEL_TOKEN` on the project if you also want to add and refresh pr
 
 - **Team-only by default.** `pnpm wayback init` requires Vercel Authentication on every deployment and domain of the Wayback project. Old deployments can contain things that were removed on purpose, so think before opening it up. If you do, set `WAYBACK_ADMIN=off`. Each dated hostname is a separate host, so the browser passes through Vercel sign-in once for each new one.
 - **Changes come only from the UI itself.** The API routes that add, refresh and remove things refuse a request sent by a page on any other origin. Old pages are on the same site as the UI, so being signed in is not enough to show that the UI made the request.
-- **No writes or credentials are forwarded.** Wayback refuses every method other than `GET`, `HEAD` and `OPTIONS`, never sends the visitor's cookies or `Authorization` to an old deployment, and drops cookies that an old page or API response tries to set. A project can opt out of all of this with `allowWrites` in the registry. This lowers the risk of old code changing today's data. It does not remove it: see "Not a sandbox" below.
+- **No writes or credentials are forwarded.** Wayback refuses every method other than `GET`, `HEAD` and `OPTIONS`, never sends the visitor's cookies or `Authorization` to an old deployment, and drops cookies that an old page or API response tries to set. Run `pnpm wayback writes my-project on` only if you trust every historical deployment with visitor credentials and live data. Restore the default with `pnpm wayback writes my-project off`. Check the setting with `pnpm wayback list`. Read-only mode lowers the risk of old code changing today's data. It does not remove it: see "Not a sandbox" below.
 - **Retention is respected.** Wayback rewrites to deployments and never aliases them, so it does not keep a deployment alive past its retention policy.
 - **Secrets stay server-side.** Bypass secrets live in the private Blob store and are never sent to the browser.
 

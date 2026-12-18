@@ -6,6 +6,7 @@
  *   pnpm wayback domain wayback.example.com          serve <when>--<project>.wayback.example.com
  *   pnpm wayback add <project> [<project> ...]       track projects
  *   pnpm wayback add <project> --own-domain          ...and also under the project's own domain
+ *   pnpm wayback writes <project> on|off            toggle writes and credentials
  *   pnpm wayback refresh [<project>]                 re-read production history
  *   pnpm wayback remove <project>                    stop tracking, undo setup
  *   pnpm wayback webhook                             register the team webhook
@@ -20,7 +21,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { intervals } from "../lib/ledger";
 import { tailsFor } from "../lib/address";
 import { ensureWebhook, offboardProject, onboardProject, setHostDomain, type ManualRecord, type Step } from "../lib/onboard";
-import { findProject, getLedger, getRegistry } from "../lib/store";
+import { findProject, getLedger, getRegistry, updateRegistry } from "../lib/store";
 import { refreshAll, refreshProject } from "../lib/sync";
 import {
   addProjectDomain,
@@ -175,6 +176,19 @@ async function add(args: string[]) {
   }
 }
 
+async function writes(args: string[]) {
+  const [name, mode] = args;
+  if (args.length !== 2 || (mode !== "on" && mode !== "off")) {
+    fail("Usage: pnpm wayback writes <project> on|off");
+  }
+  await updateRegistry((registry) => {
+    const project = findProject(registry, name);
+    if (!project) throw new Error(`${name} is not tracked.`);
+    project.allowWrites = mode === "on";
+  });
+  console.log(`${name}: forwarding writes, cookies and Authorization is ${mode}.`);
+}
+
 async function refresh(names: string[]) {
   if (names.length === 0) {
     for (const r of await refreshAll()) console.log(JSON.stringify(r));
@@ -214,14 +228,14 @@ async function list() {
     const gone = history.filter((it) => it.dep.deletedAt !== undefined).length;
     const tails = tailsFor(project, registry.hostDomain?.domain);
     const where = tails.length > 0 ? tails.map((tail) => `<when>${tail}`).join("  ") : "(no address yet)";
-    console.log(`${project.name}  ${where}  ${history.length} changes, ${gone} deleted`);
+    console.log(`${project.name}  ${where}  ${history.length} changes, ${gone} deleted, writes ${project.allowWrites ? "on" : "off"}`);
   }
   console.log(registry.hostDomain ? `shared domain ${registry.hostDomain.domain}` : "no shared domain set");
   console.log(registry.webhook ? `webhook ${registry.webhook.id}` : "no webhook registered");
 }
 
 const [command, ...rest] = process.argv.slice(2);
-const commands: Record<string, (args: string[]) => Promise<void>> = { init, domain, add, refresh, remove, webhook, list };
+const commands: Record<string, (args: string[]) => Promise<void>> = { init, domain, add, writes, refresh, remove, webhook, list };
 const run = commands[command ?? ""];
 if (!run) {
   fail(`Usage: pnpm wayback <${Object.keys(commands).join("|")}>`);
